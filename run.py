@@ -2,14 +2,16 @@
 
 python run.py prepare   clean and join raw data into data/processed
 python run.py features  score title sentiment with a language model (downloads 1.1 GB once)
+python run.py retrieve  rank the evidence documents for each claim (downloads 4.6 GB once)
 python run.py train     run every experiment in config.yaml
-python run.py all       prepare, features, then train
+python run.py all       every step above, in order
 """
 import argparse
 
 from src.config import load_config
 from src.data import load_table, prepare
 from src.experiment import run_experiments
+from src.retrieval import save_retrieval
 from src.sentiment import save_title_sentiment
 
 
@@ -17,7 +19,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("step", choices=["prepare", "features", "train", "all"])
+    parser.add_argument("step", choices=["prepare", "features", "retrieve", "train", "all"])
     parser.add_argument("--config", default="config.yaml")
     args = parser.parse_args()
     cfg = load_config(args.config)
@@ -26,6 +28,8 @@ def main() -> None:
         prepare(cfg)
     if args.step in ("features", "all"):
         save_title_sentiment(load_table(cfg, "posts"), cfg)
+    if args.step in ("retrieve", "all"):
+        save_retrieval(cfg)
     if args.step in ("train", "all"):
         run_experiments(cfg)
 

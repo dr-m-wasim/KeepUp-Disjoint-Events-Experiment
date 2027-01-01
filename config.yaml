@@ -19,7 +19,16 @@ split:
 # With 5 folds, seeds 0-4 test every post once; seeds 5-9 repeat that with a new shuffle.
 seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
 
-jobs: 2   # runs trained at the same time; each needs a few hundred MB of memory
+jobs: 6   # runs trained at the same time; each needs a few hundred MB of memory
+
+device: cuda     # where language models run: cuda (fail if there is no GPU), cpu, or auto
+batch_size: 16   # texts given to a language model at once; lower it if the GPU runs out of memory
+
+# Evidence search for each claim. Lengths are in words.
+retrieval:
+  passage_words: 300
+  passage_overlap: 50
+  top_k: 10
 
 # Candidate models (names from src/models.py). The best on VALIDATION is used.
 models: [logistic, random_forest]

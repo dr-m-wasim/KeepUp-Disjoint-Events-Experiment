@@ -1,7 +1,7 @@
 # Next steps
 
-Handoff for continuing on a new machine. Steps 1 and 2 are done; steps 3 to 7 remain.
-If you work with Claude Code there, start with: *"Read NEXT_STEPS.md and start step 3."*
+Handoff for continuing on a new machine. Steps 1 to 3 are done; steps 4 to 7 remain.
+If you work with Claude Code there, start with: *"Read NEXT_STEPS.md and start step 4."*
 
 ## 1. Move the project
 
@@ -30,13 +30,15 @@ python -m pytest -q
 python run.py train
 ```
 
-`requirements-lock.txt` lists the exact versions used so far. Its PyTorch build (CUDA 11.8) was chosen for an
-old NVIDIA driver, so do not install that line blindly on a newer machine.
+`requirements-lock.txt` lists the exact versions used on the current machine (Windows 11, i7-12700, 32 GB RAM,
+RTX 4060 Ti 16 GB), with PyTorch for CUDA 13.0. An older NVIDIA driver needs another build; see `README.md`.
+`config.yaml` is set for that machine: `device: cuda` stops with an error if no GPU is found, `batch_size: 16` was
+as fast as 32 or 64, and `jobs: 6` as fast as 10.
 
 Check that you get:
 
 - `prepare`: 1,024 posts, 69,314 comments, 188 claims
-- tests: 60 passed
+- tests: 64 passed
 - `train`, mean test F1 over 10 seeds (the third decimal may differ with other versions):
 
 | Experiment | Random split | Event split |
@@ -60,6 +62,7 @@ gives accuracy 0.775 on random 90/10 splits and 0.517 on held-out events (see th
 - Title sentiment comes from a multilingual model, not TextBlob.
 - Two splits, always reported side by side: `random` (as in the paper) and `event` (test stories unseen).
   Events are grouped into stories by `stories.yaml`. 5 folds, seeds 0-9.
+- Fact-check articles stay in the evidence, and only results with them included are reported.
 - Missing values stay missing. Choose models on validation data; score test data once.
 
 ## 4. Questions for you
@@ -68,33 +71,29 @@ gives accuracy 0.775 on random 90/10 splits and 0.517 on held-out events (see th
       `cricket_stadium_chants`, `trump_on_imran_khan`, `richard_grenell`. Settle this before step 5,
       because changing it changes the event split.
 - [ ] Unrelated events share a post URL: `eid21`/`eid97` and `eid49`/`eid51`. Probably copy-paste slips.
-- [ ] Gold document `g142` is empty. If you have the article, paste it in before step 3.
+- [ ] Gold document `g142` is empty. If you have the article, paste it into `data/raw/evidence/g142.txt` and run `python run.py retrieve` again.
 
 ## 5. Remaining steps
 
-### Step 3: document retrieval (paper: MRR 0.89)
+### Step 3: document retrieval (done; paper: MRR 0.89)
 
-Goal: for each claim, rank the evidence documents and save the best ones for step 4.
-Original: `backup/document_retreival.ipynb` (its saved output shows MRR@10 = 0.8996).
+`python run.py retrieve` runs `src/retrieval.py` (about 7 minutes, 1 to 2 once the vectors are saved) and writes
+`data/processed/retrieval.csv`: the top 10 documents per claim, each with its best passage and score.
 
-What to correct:
+| Counted as correct | Stage | MRR@10 | Correct first | Correct in top 10 |
+|---|---|---|---|---|
+| Gold document or an identical copy | First search | 0.851 | 73.9% | 98.4% |
+| | Re-ranked | 0.659 | 39.4% | 98.4% |
+| Also a web page holding the same article | First search | 0.939 | 91.0% | 98.4% |
+| | Re-ranked | 0.930 | 89.9% | 98.4% |
 
-- It used an English-only model (`bge-base-en-v1.5`), but 13 claims are in Urdu script.
-- It deleted all punctuation and lowercased the text. These models expect normal text.
-- It read only the first 512 tokens of each document, and the median document has 680 words.
-
-Build `src/retrieval.py`:
-
-1. Load documents with `load_evidence(cfg)` from `src/data.py`. Skip empty ones.
-2. Split each document into overlapping passages (about 300 words, 50 overlap).
-3. Embed passages and claims with `BAAI/bge-m3`, normalised. Cache the vectors on disk.
-4. Score a document by its best passage and keep the top 10. Exact search is fast enough here; FAISS is optional.
-5. Re-rank with a multilingual cross-encoder such as `BAAI/bge-reranker-v2-m3`, again using the best passage.
-6. Save `data/processed/retrieval.csv`: claim_id, rank, document, passage, score.
-
-Measure: MRR@10 before and after re-ranking, and the share of claims whose gold document is in the top 10.
-Four sets of gold documents are identical (g173/g174/g177, g178/g181, g179/g185, g35/g63), so count any copy as
-correct. Nothing is trained here, so no split is needed.
+- For 121 of 188 claims the gold article is in the collection twice: as `g*` and, with its menus and headline, as a
+  web page `page_*`. The re-ranker prefers the page, which the strict measure counts as wrong. Report both measures.
+- Re-ranking did not improve on the first search by either measure.
+- The original notebook's 0.8996 used the strict measure, so compare it with 0.851 and 0.659, not with 0.939.
+- Not found: `c140`, `c157`, and `c142`, whose gold document is empty.
+- The 13 Urdu claims score lower (same article, re-ranked: 0.744), but every one is found.
+- `g183` and `g184` are also copies of each other, apart from capitals, spaces or punctuation.
 
 ### Step 4: entailment (paper: mean probability 0.80)
 
@@ -117,6 +116,10 @@ contradiction per claim, and add an `entailment` feature group.
 
 Measure: accuracy and macro F1 against `claim_label`. Always answering "fake" already gives 0.70 accuracy. A mean
 probability, as in the paper, does not show whether a model is right.
+
+From step 3: the top 10 often holds the same article twice (`g*` and `page_*`), so remove repeats before combining
+passages. Many documents are fact-checks that state the verdict ("The claim is false"). They stay in as evidence
+(see section 3). Say so in the write-up: for a new story, no fact-check may exist yet.
 
 Watch out: a claim-level score is identical for every post in an event, so on the random split it can act as an
 event fingerprint. Consider also scoring the **post text** against the evidence, which differs per post.

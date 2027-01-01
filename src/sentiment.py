@@ -10,6 +10,7 @@ import re
 import pandas as pd
 
 from src.checks import safe_merge
+from src.device import pick_device
 
 MODEL = "cardiffnlp/twitter-xlm-roberta-base-sentiment"
 REVISION = "f2f1202b1bdeb07342385c3f807f9c07cd8f5cf8"  # fixed, so results can be repeated
@@ -25,12 +26,12 @@ def mask_names_and_links(text: str) -> str:
     return re.sub(r"https?://\S+", "http", re.sub(r"(?<!\w)@\w+", "@user", text))
 
 
-def score_texts(texts: list[str], cache_dir: str, batch_size: int = 16) -> list[float]:
+def score_texts(texts: list[str], cache_dir: str, batch_size: int = 16, device: str = "auto") -> list[float]:
     """P(positive) - P(negative) for each text: -1 is negative, 0 neutral, 1 positive."""
     import torch
     from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+    device = pick_device(device)
     tokenizer = AutoTokenizer.from_pretrained(MODEL, revision=REVISION, cache_dir=cache_dir)
     model = AutoModelForSequenceClassification.from_pretrained(MODEL, revision=REVISION, cache_dir=cache_dir)
     model = model.to(device).eval()
@@ -54,7 +55,9 @@ def score_texts(texts: list[str], cache_dir: str, batch_size: int = 16) -> list[
 def save_title_sentiment(posts: pd.DataFrame, cfg: dict) -> None:
     titles = pd.DataFrame({"text_key": text_key(posts["text"]), "text": posts["text"].fillna("")})
     titles = titles.drop_duplicates("text_key")
-    titles["sentiment"] = score_texts(titles["text"].tolist(), str(cfg["paths"]["cache"]))
+    titles["sentiment"] = score_texts(
+        titles["text"].tolist(), str(cfg["paths"]["cache"]), cfg["batch_size"], cfg["device"]
+    )
     out = cfg["paths"]["processed"] / FILE
     titles[["text_key", "sentiment"]].to_csv(out, index=False)
     print(f"saved {len(titles):,} title scores to {out}")

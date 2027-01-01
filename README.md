@@ -12,18 +12,21 @@ Needs Python 3.10 or newer, and the dataset in `data/raw/` (`keepup.xlsx` and `e
 pip install -r requirements.txt
 python run.py prepare    # clean and join the raw data into data/processed
 python run.py features   # score title sentiment (downloads a 1.1 GB model once)
+python run.py retrieve   # rank evidence for each claim (downloads 4.6 GB once)
 python run.py train      # run the experiments in config.yaml
 pytest                   # run the checks
 ```
 
-On an older NVIDIA driver (CUDA 11.x), install PyTorch first with
+On Windows, install a GPU build of PyTorch first, for example
+`pip install torch --index-url https://download.pytorch.org/whl/cu130`. Without a GPU, set `device: cpu` in `config.yaml`.
+On an older NVIDIA driver (CUDA 11.x), use
 `pip install torch==2.7.1+cu118 --extra-index-url https://download.pytorch.org/whl/cu118`.
 
 ## Progress
 
 - [x] 1. Data loading, story groups, random and event-disjoint splits
 - [x] 2. Post and user features
-- [ ] 3. Document retrieval (paper: MRR 0.89)
+- [x] 3. Document retrieval (paper: MRR 0.89)
 - [ ] 4. Entailment
 - [ ] 5. Stance detection (paper: F1 0.68)
 - [ ] 6. Fusion model and ablations (paper: F1 0.78)
@@ -40,6 +43,8 @@ Details of the remaining steps, and how to move to another machine, are in `NEXT
 | `src/cleaning.py` | Parse counts, dates, labels and garbled text |
 | `src/data.py` | Load, join, save and split the tables |
 | `src/sentiment.py` | Multilingual title sentiment |
+| `src/retrieval.py` | Evidence search and its scores |
+| `src/device.py` | Choose GPU or CPU |
 | `src/features.py` | Feature groups |
 | `src/models.py` | Models and preprocessing |
 | `src/checks.py` | Join and feature checks |

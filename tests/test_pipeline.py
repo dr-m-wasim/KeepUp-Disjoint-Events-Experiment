@@ -5,10 +5,11 @@ import pytest
 from src.checks import check_features, safe_merge
 from src.cleaning import clean_platform, normalise_labels, parse_count, parse_date, repair_text
 from src.config import load_config
+from src.device import pick_device
 from src.data import WORKBOOK, load_evidence, load_stories, load_table, prepare, split
 from src.experiment import run_experiments
 from src.features import GROUPS
-from src import sentiment
+from src import retrieval, sentiment
 
 
 def write_workbook(folder, n_posts=200, n_events=40):
@@ -190,7 +191,7 @@ def test_label_columns_are_never_features():
 
 def test_sentiment_is_scored_once_per_title_and_goes_stale_loudly(cfg, monkeypatch):
     seen = []
-    monkeypatch.setattr(sentiment, "score_texts", lambda t, c: seen.extend(t) or fake_scores(t, c))
+    monkeypatch.setattr(sentiment, "score_texts", lambda t, *args: seen.extend(t) or fake_scores(t))
     posts = pd.DataFrame({"text": ["a", "bb", "a"]})
     cfg["paths"]["processed"].mkdir()
     sentiment.save_title_sentiment(posts, cfg)
@@ -200,8 +201,69 @@ def test_sentiment_is_scored_once_per_title_and_goes_stale_loudly(cfg, monkeypat
         sentiment.add_title_sentiment(pd.DataFrame({"text": ["edited"]}), cfg)
 
 
+def test_asking_for_a_missing_gpu_fails(monkeypatch):
+    monkeypatch.setattr("torch.cuda.is_available", lambda: False)
+    assert pick_device("auto") == "cpu"
+    with pytest.raises(RuntimeError, match="CUDA"):
+        pick_device("cuda")
+
+
 def test_names_and_links_are_masked():
     assert sentiment.mask_names_and_links("hi @ali see https://x.com/a a@b.com") == "hi @user see http a@b.com"
+
+
+# --- retrieval ---------------------------------------------------------------
+
+def test_passages_overlap_and_cover_every_word():
+    docs = pd.Series({"a": " ".join(map(str, range(12))), "b": "one two", "empty": "", "exact": "1 2 3 4 5"})
+    p = retrieval.split_passages(docs, words=5, overlap=2)
+    assert p[p["document"] == "a"]["text"].tolist() == ["0 1 2 3 4", "3 4 5 6 7", "6 7 8 9 10", "9 10 11"]
+    assert p["document"].tolist() == ["a"] * 4 + ["b", "exact"]
+    with pytest.raises(ValueError, match="overlap"):
+        retrieval.split_passages(docs, words=5, overlap=5)
+
+
+WORDS = ["cat", "dog", "fish", "bird"]
+
+
+def fake_embed(texts, cfg):
+    return np.array([[t.split().count(w) for w in WORDS] for t in texts], dtype=float)
+
+
+def test_retrieval_ranks_by_best_passage_and_counts_copies(cfg, monkeypatch):
+    calls = []
+    monkeypatch.setattr(retrieval, "embed", lambda t, c: calls.append(len(t)) or fake_embed(t, c))
+    # The second model prefers passages that say "really".
+    monkeypatch.setattr(retrieval, "rerank_scores", lambda pairs, c: np.array([float("really" in p) for _, p in pairs]))
+    cfg["retrieval"] = {"passage_words": 3, "passage_overlap": 0, "top_k": 2}
+    docs = pd.Series({
+        "d1": "cat cat cat", "d2": "x x x cat cat really", "d3": "Cat, cat really", "d4": "dog", "d5": "DOG!", "d6": "",
+    })
+    claims = pd.DataFrame({
+        "claim_id": ["c2", "c1", "c3"], "claim": ["cat", "dog", "fish"], "gold_evidence": ["d2", "d5", "d6"],
+    })
+    found = retrieval.retrieve(claims, docs, cfg)
+    assert found["claim_id"].tolist() == ["c2", "c2", "c1", "c1", "c3", "c3"]
+    first = found.iloc[0]
+    assert (first["document"], first["passage"], first["first_rank"]) == ("d2", "cat cat really", 2)
+    scores = retrieval.evaluate(found, claims, docs)
+    # c2: second, then first. c1: d4 is a copy of the gold d5, so first. c3: empty gold is never found.
+    assert scores.loc["gold", "mrr"].tolist() == pytest.approx([1.5 / 3, 2 / 3])
+    assert scores.loc["gold", "correct_in_top"].tolist() == pytest.approx([2 / 3, 2 / 3])
+    retrieval.retrieve(claims, docs, cfg)
+    assert calls == [3, 6, 3]  # passage vectors are computed once, then read from disk
+
+
+def test_a_web_page_holding_the_gold_article_is_the_same_article():
+    article = " ".join(f"w{i}" for i in range(40))
+    docs = pd.Series({"g1": article, "page_1": f"Menu Home {article.upper()} Share", "page_2": "other " * 40, "g2": ""})
+    claims = pd.DataFrame({"claim_id": ["c1", "c2"], "gold_evidence": ["g1", "g2"]})
+    found = pd.DataFrame({
+        "claim_id": ["c1", "c1", "c2"], "document": ["page_1", "g1", "page_2"], "first_rank": [1, 2, 1], "rank": [1, 2, 1],
+    })
+    scores = retrieval.evaluate(found, claims, docs)["mrr"]
+    assert scores["gold"].tolist() == [0.25, 0.25]  # an empty gold document is never found
+    assert scores["same article"].tolist() == [0.5, 0.5]
 
 
 # --- splitting and training -------------------------------------------------
@@ -227,7 +289,7 @@ def test_splits_on_small_data(cfg):
         split(load_table(cfg, "posts"), cfg, 0, "evnt")
 
 
-def fake_scores(texts, cache_dir, batch_size=16):
+def fake_scores(texts, *args):
     return [len(t) % 7 / 7 for t in texts]
 
 
