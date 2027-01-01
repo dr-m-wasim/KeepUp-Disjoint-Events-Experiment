@@ -1,0 +1,31 @@
+# Event IDs that cover the same real-world story.
+#
+# The event-disjoint split keeps each story on one side, so an ID listed here
+# never appears in both training and test. IDs not listed are their own story.
+# When unsure, merge: a wrong merge costs a little variety, a missed one leaks.
+# src/data.py fails if an ID is unknown or listed twice, or if two stories
+# contain a post with the same title.
+
+# Groups where the workbook already gives the IDs one event name
+arshad_nadeem: [eid124, eid125, eid126, eid127, eid128, eid129, eid130, eid131, eid132, eid133, eid134, eid135, eid136, eid137]
+arshad_sharif: [eid138, eid139, eid140, eid141, eid142, eid143, eid144, eid145, eid146, eid147, eid148, eid149]
+crusteez_donuts: [eid151, eid152, eid153]
+dream_bazaar: [eid154, eid155, eid156, eid157]
+human_milk_bank: [eid158, eid159, eid160, eid161]
+oxford_chancellor: [eid162, eid163]
+minahil_university: [eid173, eid174, eid175, eid176, eid177]
+school_milk_program: [eid178, eid179, eid180, eid181, eid182, eid183, eid184, eid185]
+x_ban_pakistan: [eid187, eid188]
+sudan_defence_minister: [eid35, eid63]
+
+# Groups extended or created by reading the claims (please review)
+karsaz_accident: [eid77, eid164, eid165, eid166, eid167, eid168, eid169, eid170, eid171, eid172]   # eid77: Natasha Danish
+jaffar_express_hijack: [eid2, eid11, eid12, eid15, eid17, eid20, eid25]
+los_angeles_wildfires: [eid40, eid97, eid98, eid99, eid100, eid101, eid106]   # eid97 shares a post with eid99
+imane_khelif: [eid65, eid74]
+richard_grenell: [eid66, eid105, eid110]
+trump_on_imran_khan: [eid44, eid53, eid107, eid108]
+cricket_stadium_chants: [eid28, eid48, eid50]
+pti_november_protest: [eid59, eid61]
+kurram_parachinar_violence: [eid5, eid62, eid90]
+pakistan_afghan_taliban_clash: [eid45, eid46]
