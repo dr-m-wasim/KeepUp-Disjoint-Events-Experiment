@@ -1,72 +1,56 @@
-# Research project template
+# KeepUp: reproduction and event-disjoint experiment
 
-A small starting point for classification research with text and tabular data.
+Rebuilds the KeepUp fake news pipeline (Array 29, 2026, 100687) with the problems of the
+original notebooks corrected, then tests it on events it has never seen. The paper splits
+posts at random, so the same events appear in training and test.
 
 ## Quick start
 
-Needs Python 3.10 or newer. Run these from this folder:
+Needs Python 3.10 or newer, and the dataset in `data/raw/` (`keepup.xlsx` and `evidence/*.txt`).
 
 ```
 pip install -r requirements.txt
-python run.py sample     # synthetic example data
-python run.py all        # clean, join, train, evaluate
+python run.py prepare    # clean and join the raw data into data/processed
+python run.py features   # score title sentiment (downloads a 1.1 GB model once)
+python run.py train      # run the experiments in config.yaml
 pytest                   # run the checks
 ```
 
-Results are saved in `results/`:
+On an older NVIDIA driver (CUDA 11.x), install PyTorch first with
+`pip install torch==2.7.1+cu118 --extra-index-url https://download.pytorch.org/whl/cu118`.
 
-- `summary.csv`: mean and spread for each experiment
-- `runs.csv`: every seed
-- `run_info.json`: settings and versions used
+## Progress
 
-The sample data is synthetic, so its scores mean nothing.
+- [x] 1. Data loading, story groups, random and event-disjoint splits
+- [x] 2. Post and user features
+- [ ] 3. Document retrieval (paper: MRR 0.89)
+- [ ] 4. Entailment
+- [ ] 5. Stance detection (paper: F1 0.68)
+- [ ] 6. Fusion model and ablations (paper: F1 0.78)
+- [ ] 7. Event-disjoint comparison
+
+Details of the remaining steps, and how to move to another machine, are in `NEXT_STEPS.md`.
 
 ## Layout
 
-| File | What it does | When to edit |
-|---|---|---|
-| `config.yaml` | Paths, seeds, models, experiments | To try something new |
-| `src/data.py` | Load, clean, join, split | First, to fit your data |
-| `src/features.py` | Feature groups | To add features |
-| `src/models.py` | Models and preprocessing | To add models |
-| `src/checks.py` | Join and feature checks | Rarely |
-| `src/experiment.py` | Training loop and results | To add metrics |
-| `src/sample_data.py` | Synthetic data | Delete when done |
-| `tests/` | Automatic tests | When you add code |
+| File | What it does |
+|---|---|
+| `config.yaml` | Paths, seeds, splits, models, experiments |
+| `stories.yaml` | Event IDs that cover the same real-world story |
+| `src/cleaning.py` | Parse counts, dates, labels and garbled text |
+| `src/data.py` | Load, join, save and split the tables |
+| `src/sentiment.py` | Multilingual title sentiment |
+| `src/features.py` | Feature groups |
+| `src/models.py` | Models and preprocessing |
+| `src/checks.py` | Join and feature checks |
+| `src/experiment.py` | Training loop and results |
+| `notebooks/01_eda.ipynb` | Data exploration and findings |
+| `backup/` | Original notebooks, for reference only |
 
-Put exploration and plotting notebooks in a `notebooks/` folder.
+## Rules
 
-## Use your own data
-
-1. Delete the sample CSVs and put your files in `data/raw/`. Never edit them by hand.
-2. Change `load_raw` and `build_dataset` in `src/data.py`. Use `safe_merge` for every join.
-3. Set `target` and `group` in `config.yaml`.
-4. Change the feature groups in `src/features.py` to use your columns.
-5. Run `python run.py all`.
-
-The tests use the sample data, so update them when you change `src/data.py`.
-
-## Add a feature group
-
-```python
-@feature_group("title")
-def title(df):
-    return pd.DataFrame({"length": df["text"].str.len()})
-```
-
-Then add `title` to an experiment in `config.yaml`.
-
-## Add an ablation
-
-Add one line under `experiments` in `config.yaml`:
-
-```yaml
-  no_engagement: [text, stance, user]
-```
-
-## Before publishing
-
-- Save exact package versions: `pip freeze > requirements-lock.txt`
-- Report the mean and spread across seeds, not the best run
-- Compare against `majority_baseline`
-- Don't change the model after looking at test scores
+- Labels are 1 = fake, 0 = true, for posts and claims.
+- `claim_label` is never a feature: it nearly gives away the post label.
+- Missing values stay missing; they are not turned into 0.
+- Models are chosen on validation data. Test data is scored once.
+- Report the mean and spread over seeds, next to `majority_baseline`.

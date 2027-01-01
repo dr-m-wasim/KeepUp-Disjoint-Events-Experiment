@@ -15,6 +15,10 @@ import pandas as pd
 from src.checks import check_features
 
 TEXT = "text"  # special group: the raw text column, vectorised in src/models.py
+# Account age is counted to this fixed day, not to today, so results can be repeated.
+REFERENCE_DATE = pd.Timestamp("2026-01-01")
+# The phrase list used by the original notebook.
+CLICKBAIT = ["you won't believe", "shocking", "what happened next", "can't miss", "top 10", "reasons why"]
 GROUPS: dict[str, Callable[[pd.DataFrame], pd.DataFrame]] = {}
 
 
@@ -26,9 +30,21 @@ def feature_group(name: str):
     return register
 
 
+@feature_group("title")
+def title(df: pd.DataFrame) -> pd.DataFrame:
+    lower = df["text"].fillna("").str.lower().str.replace("\u2019", "'")
+    return pd.DataFrame({
+        "words": np.log1p(lower.str.split().str.len()),
+        "sentiment": df["sentiment"],
+        "clickbait": lower.map(lambda t: any(p in t for p in CLICKBAIT)).astype(int),
+    })
+
+
 @feature_group("engagement")
 def engagement(df: pd.DataFrame) -> pd.DataFrame:
-    return np.log1p(df[["likes", "shares"]])
+    """Likes and comments, as in the paper's model. Views, shares and reposts are
+    left out there too: about half or more are missing."""
+    return np.log1p(df[["likes", "comments"]])
 
 
 @feature_group("stance")
@@ -40,9 +56,14 @@ def stance(df: pd.DataFrame) -> pd.DataFrame:
 
 @feature_group("user")
 def user(df: pd.DataFrame) -> pd.DataFrame:
-    return pd.DataFrame(
-        {"followers": np.log1p(df["followers"]), "verified": df["verified"].astype(int)}
-    )
+    # An account cannot post before it exists, so such joining dates are wrong.
+    joined = df["joined_at"].mask(df["joined_at"] > df["posted_at"])
+    return pd.DataFrame({
+        "followers": np.log1p(df["followers"]),
+        "followings": np.log1p(df["followings"]),
+        "verified": df["verified"],
+        "account_days": (REFERENCE_DATE - joined).dt.days,
+    })
 
 
 def build_features(df: pd.DataFrame, groups: list[str]) -> pd.DataFrame:

@@ -1,0 +1,222 @@
+# Next steps
+
+Handoff for continuing on a new machine. Steps 1 and 2 are done; steps 3 to 7 remain.
+If you work with Claude Code there, start with: *"Read NEXT_STEPS.md and start step 3."*
+
+## 1. Move the project
+
+The code is on GitHub, on the branch `keepup-steps-1-2`:
+`git clone -b keepup-steps-1-2 https://github.com/dr-m-wasim/KeepUp-Disjoint-Events-Experiment.git`.
+Then copy `data/` by hand: Git ignores it on purpose.
+
+| Copy | Skip |
+|---|---|
+| (from GitHub) all code, notebooks, `backup/`, `keepup.pdf` | `.venv/` (does not work on another machine) |
+| `data/raw/` (`keepup.xlsx` and 11,974 files in `evidence/`) | `.cache/tmp/` |
+| `data/processed/` (includes the finished sentiment scores) | `__pycache__/`, `.pytest_cache/` |
+| `.cache/models/` (optional, saves a 1.1 GB download) | |
+
+`keepup.xlsx` still contains commenter names and user names. The GitHub repository is public, so never add `data/` to it.
+
+## 2. Set up and check
+
+```
+python -m venv .venv            # Python 3.12 was used; then activate it
+pip install torch               # pick the command for your GPU at pytorch.org
+pip install -r requirements.txt
+python run.py prepare
+python run.py features          # only if data/processed/title_sentiment.csv was not copied
+python -m pytest -q
+python run.py train
+```
+
+`requirements-lock.txt` lists the exact versions used so far. Its PyTorch build (CUDA 11.8) was chosen for an
+old NVIDIA driver, so do not install that line blindly on a newer machine.
+
+Check that you get:
+
+- `prepare`: 1,024 posts, 69,314 comments, 188 claims
+- tests: 60 passed
+- `train`, mean test F1 over 10 seeds (the third decimal may differ with other versions):
+
+| Experiment | Random split | Event split |
+|---|---|---|
+| text | 0.742 | 0.562 |
+| title_features | 0.617 | 0.517 |
+| engagement | 0.497 | 0.489 |
+| user | 0.568 | 0.542 |
+| all_numeric | 0.647 | 0.536 |
+| text_and_numeric | 0.734 | 0.540 |
+| majority_baseline | 0.344 | 0.344 |
+
+Another baseline to keep in view: predicting the commonest training label of a post's event, with no text at all,
+gives accuracy 0.775 on random 90/10 splits and 0.517 on held-out events (see the EDA notebook).
+
+## 3. Decisions already made
+
+- Build **corrected versions only**. Do not re-run the original notebooks' mistakes.
+- Labels: **1 = fake, 0 = true**, for posts and for claims.
+- `claim_label` is **never a feature**. It equals the post label for 78% of posts.
+- Title sentiment comes from a multilingual model, not TextBlob.
+- Two splits, always reported side by side: `random` (as in the paper) and `event` (test stories unseen).
+  Events are grouped into stories by `stories.yaml`. 5 folds, seeds 0-9.
+- Missing values stay missing. Choose models on validation data; score test data once.
+
+## 4. Questions for you
+
+- [ ] Review the second half of `stories.yaml`, which was made by reading the claims. Least certain:
+      `cricket_stadium_chants`, `trump_on_imran_khan`, `richard_grenell`. Settle this before step 5,
+      because changing it changes the event split.
+- [ ] Unrelated events share a post URL: `eid21`/`eid97` and `eid49`/`eid51`. Probably copy-paste slips.
+- [ ] Gold document `g142` is empty. If you have the article, paste it in before step 3.
+
+## 5. Remaining steps
+
+### Step 3: document retrieval (paper: MRR 0.89)
+
+Goal: for each claim, rank the evidence documents and save the best ones for step 4.
+Original: `backup/document_retreival.ipynb` (its saved output shows MRR@10 = 0.8996).
+
+What to correct:
+
+- It used an English-only model (`bge-base-en-v1.5`), but 13 claims are in Urdu script.
+- It deleted all punctuation and lowercased the text. These models expect normal text.
+- It read only the first 512 tokens of each document, and the median document has 680 words.
+
+Build `src/retrieval.py`:
+
+1. Load documents with `load_evidence(cfg)` from `src/data.py`. Skip empty ones.
+2. Split each document into overlapping passages (about 300 words, 50 overlap).
+3. Embed passages and claims with `BAAI/bge-m3`, normalised. Cache the vectors on disk.
+4. Score a document by its best passage and keep the top 10. Exact search is fast enough here; FAISS is optional.
+5. Re-rank with a multilingual cross-encoder such as `BAAI/bge-reranker-v2-m3`, again using the best passage.
+6. Save `data/processed/retrieval.csv`: claim_id, rank, document, passage, score.
+
+Measure: MRR@10 before and after re-ranking, and the share of claims whose gold document is in the top 10.
+Four sets of gold documents are identical (g173/g174/g177, g178/g181, g179/g185, g35/g63), so count any copy as
+correct. Nothing is trained here, so no split is needed.
+
+### Step 4: entailment (paper: mean probability 0.80)
+
+Goal: how strongly the retrieved evidence supports or contradicts each claim.
+Original: `backup/Entailment_task.ipynb`.
+
+What to correct:
+
+- `NorGLM/Entailment` is a **Norwegian** model. Use a multilingual one that covers Urdu, for example
+  `MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7`, or `joeddav/xlm-roberta-large-xnli`, which the
+  paper also names.
+- It passed the claim as the premise. It should be premise = evidence, hypothesis = claim.
+- It added "neutral" to "entailment" and called the sum positive. Keep entailment and contradiction separate.
+- It compared "positive" with claim label 1 as if 1 meant true. Label 1 means fake, so *contradiction* should go
+  with label 1.
+- Read the label order from `model.config.id2label`; do not hard-code it.
+
+Build `src/entailment.py`: score each claim against its top passages, save the highest entailment and highest
+contradiction per claim, and add an `entailment` feature group.
+
+Measure: accuracy and macro F1 against `claim_label`. Always answering "fake" already gives 0.70 accuracy. A mean
+probability, as in the paper, does not show whether a model is right.
+
+Watch out: a claim-level score is identical for every post in an event, so on the random split it can act as an
+event fingerprint. Consider also scoring the **post text** against the evidence, which differs per post.
+
+### Step 5: stance detection (paper: F1 0.68, accuracy 0.73)
+
+Goal: label comments agree / disagree / query / comment, then summarise them per post.
+Original: `backup/final_stance detection.ipynb`, cells 65-71 (XLM-RoBERTa, then BiLSTM, BiGRU, attention).
+
+What to correct:
+
+- It dropped every capitalised label, about half the comments. `data/processed/comments.csv` has them all.
+- It split comments at random, so one post's comments were in both training and test.
+- It made the per-post counts by predicting comments the model had been **trained on**.
+
+Build `src/stance.py`:
+
+1. Input is post text + comment text. Ignore padding in the attention and recurrent layers.
+2. Split by **post** for `random` and by **story** for `event`, using the same folds as the fake news model.
+3. Use class weights or report macro F1: the classes are uneven (31,739 / 22,688 / 9,028 / 5,859).
+4. Create per-post features **out of fold**: a post's stance must always come from a model that never saw that
+   post's comments. Training posts need this too (an inner set of folds inside the training data), otherwise their
+   features look cleaner than the test posts' features.
+5. Features per post: share of each stance and the log of the number of comments. 225 posts have no comments;
+   keep their shares missing.
+
+Out-of-fold features differ per split and seed, but `build_features` works once for the whole table. `run_once`
+in `src/experiment.py` will need to add them after splitting. The existing `stance` group expects count columns,
+so adapt it.
+
+This is the heaviest step. The original kept XLM-RoBERTa frozen, so its outputs can be computed once and cached,
+and only the small layers retrained per fold. Try one fold first and time it before starting all of them.
+
+The human stance labels may be used as an upper-limit comparison, but not in the main result: a real system would
+not have them.
+
+### Step 6: fusion model and ablations (paper: F1 0.78)
+
+Original: `backup/final_fake_news_detection_with_abalation_study.ipynb`. Settings are in Table 6 of the paper.
+
+Architecture: XLM-RoBERTa text vectors into (a) a CNN, 768 > 64 > 32, and (b) a BiGRU with hidden size 64 and
+attention; 14 numeric features into (c) a 32-unit layer; join (32 + 128 + 32 = 192) and classify. Dropout 0.4,
+batch 32, Adam at 0.001, early stopping with patience 5.
+
+What to correct:
+
+- Failed joins left entailment, title length, sentiment and clickbait at 0, and left the title out of the text.
+  This is already solved in our tables.
+- It averaged the text into **one** vector first, so the CNN and BiGRU saw a sequence of length 1 and could not
+  use word order. Feed them the token vectors.
+- It chose the best epoch on the test set, which had 103 posts. Use validation F1.
+- Numeric features were not scaled. Fit the scaling and gap-filling on training data only.
+- Put the title before the comments, so cutting at 512 tokens never removes it.
+
+The paper's 14 numeric features: likes, comments, followers, followings, verified, account age, four stance values,
+entailment, title length, sentiment, clickbait.
+
+Ablations (paper's Table 10, F1). Run each on both splits with all 10 seeds:
+
+| Configuration | Paper F1 |
+|---|---|
+| Title only | 0.70 |
+| Title + comments | 0.75 |
+| Title + user features | 0.73 |
+| Content + social engagement | 0.72 |
+| Content + user profiling | 0.76 |
+| All, without entailment | 0.76 |
+| All, without stance and entailment | 0.73 |
+| All features (KeepUp) | 0.78 |
+
+Steps 1 and 2 already show that TF-IDF text alone reaches 0.742 on the random split, so include it as a baseline.
+
+### Step 7: event-disjoint comparison
+
+This is the new contribution. One table, each row on both splits:
+
+1. Commonest label
+2. Commonest label of the post's event (no text)
+3. TF-IDF text
+4. The fusion model
+5. The ablations
+
+Report:
+
+- Mean and standard deviation over seeds, and the drop from random to event for each model.
+- Differences between models seed by seed, since they share the same splits. Seeds reuse the same posts, so they
+  are not independent; do not treat 10 seeds as 10 separate experiments in a significance test.
+- Results with the test posts of a full set of 5 folds pooled, because stories differ a lot in size (the largest
+  has 142 posts).
+- Which stories the model gets wrong.
+
+Say in the write-up that results differ from the paper partly because the pipeline was corrected, and that the
+claim labels in the workbook were revised.
+
+## 6. Adding code
+
+- A new feature group is a function in `src/features.py` with `@feature_group("name")`, then a line under
+  `experiments` in `config.yaml`.
+- Join tables only with `safe_merge`. Failed joins caused the worst errors in the original.
+- Save slow model outputs in `data/processed/` and fix the model revision, as `src/sentiment.py` does.
+- Add tests that use a fake model, so the suite stays fast and needs no download.
+- Lower `jobs` in `config.yaml` if memory is short; raise it on a bigger machine.
+- Tick off the step in `README.md` when done.

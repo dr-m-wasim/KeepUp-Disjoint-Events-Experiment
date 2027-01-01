@@ -26,7 +26,9 @@ def build_model(name: str, features: pd.DataFrame, seed: int) -> Pipeline:
     steps = []
     numeric = [c for c in features.columns if c != TEXT]
     if numeric:
-        steps.append(("numeric", make_pipeline(SimpleImputer(), StandardScaler()), numeric))
+        # Fill gaps with the training median, and tell the model which values were missing.
+        impute = SimpleImputer(strategy="median", add_indicator=True)
+        steps.append(("numeric", make_pipeline(impute, StandardScaler()), numeric))
     if TEXT in features.columns:
         steps.append(("text", TfidfVectorizer(max_features=5000), TEXT))
     return Pipeline([("prepare", ColumnTransformer(steps)), ("model", MODELS[name](seed))])
