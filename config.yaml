@@ -1,0 +1,28 @@
+# All settings live here, so code never needs editing to try something new.
+# Paths are relative to this file.
+
+paths:
+  raw: data/raw
+  processed: data/processed/dataset.csv
+  results: results
+
+columns:
+  target: label
+  group: event_id      # rows sharing this value stay in the same split; null to disable
+
+split:
+  val_size: 0.15
+  test_size: 0.15
+
+seeds: [0, 1, 2, 3, 4]
+
+# Candidate models (names from src/models.py). The best on VALIDATION is used.
+models: [logistic, random_forest]
+
+# Each experiment is a list of feature groups (names from src/features.py).
+# An ablation is just one more line here.
+experiments:
+  full: [text, engagement, stance, user]
+  no_stance: [text, engagement, user]
+  no_user: [text, engagement, stance]
+  text_only: [text]
