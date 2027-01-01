@@ -13,6 +13,7 @@ pip install -r requirements.txt
 python run.py prepare    # clean and join the raw data into data/processed
 python run.py features   # score title sentiment (downloads a 1.1 GB model once)
 python run.py retrieve   # rank evidence for each claim (downloads 4.6 GB once)
+python run.py entail     # compare claims and posts with the evidence (downloads 0.6 GB once)
 python run.py train      # run the experiments in config.yaml
 pytest                   # run the checks
 ```
@@ -27,7 +28,7 @@ On an older NVIDIA driver (CUDA 11.x), use
 - [x] 1. Data loading, story groups, random and event-disjoint splits
 - [x] 2. Post and user features
 - [x] 3. Document retrieval (paper: MRR 0.89)
-- [ ] 4. Entailment
+- [x] 4. Entailment
 - [ ] 5. Stance detection (paper: F1 0.68)
 - [ ] 6. Fusion model and ablations (paper: F1 0.78)
 - [ ] 7. Event-disjoint comparison
@@ -44,7 +45,8 @@ Details of the remaining steps, and how to move to another machine, are in `NEXT
 | `src/data.py` | Load, join, save and split the tables |
 | `src/sentiment.py` | Multilingual title sentiment |
 | `src/retrieval.py` | Evidence search and its scores |
-| `src/device.py` | Choose GPU or CPU |
+| `src/entailment.py` | Does the evidence support or contradict each claim and post |
+| `src/device.py` | Choose GPU or CPU and run language models |
 | `src/features.py` | Feature groups |
 | `src/models.py` | Models and preprocessing |
 | `src/checks.py` | Join and feature checks |

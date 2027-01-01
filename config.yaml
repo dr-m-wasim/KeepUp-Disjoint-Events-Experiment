@@ -30,16 +30,25 @@ retrieval:
   passage_overlap: 50
   top_k: 10
 
+# Evidence compared with each claim and post: the best passage of this many different articles.
+entailment:
+  articles: 3
+
 # Candidate models (names from src/models.py). The best on VALIDATION is used.
 models: [logistic, random_forest]
 
 # Each experiment is a list of feature groups (names from src/features.py).
 # An ablation is just one more line here.
 experiments:
-  # Stance and entailment are added in later steps.
+  # Stance is added in step 5.
   text: [text]
   title_features: [title]
   engagement: [engagement]
   user: [user]
   all_numeric: [title, engagement, user]
   text_and_numeric: [text, title, engagement, user]
+  entailment: [entailment]                # each post's text against the evidence
+  claim_entailment: [claim_entailment]    # same value for a whole event, so it can identify the event
+  text_and_entailment: [text, entailment]
+  text_and_claim_entailment: [text, claim_entailment]
+  text_numeric_entailment: [text, title, engagement, user, entailment]

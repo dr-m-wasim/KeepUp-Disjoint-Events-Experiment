@@ -9,7 +9,7 @@ from src.device import pick_device
 from src.data import WORKBOOK, load_evidence, load_stories, load_table, prepare, split
 from src.experiment import run_experiments
 from src.features import GROUPS
-from src import retrieval, sentiment
+from src import entailment, retrieval, sentiment
 
 
 def write_workbook(folder, n_posts=200, n_events=40):
@@ -168,6 +168,8 @@ def feature_rows():
         "likes": [0, np.nan], "comments": [3, 9], "followers": [0, 99], "followings": [1, np.nan],
         "verified": [1, np.nan], "posted_at": [day("2024-01-01"), day("2024-01-01")],
         "joined_at": [day("2025-12-31"), day("2023-01-01")],
+        "entailment": [0.1, 0.8], "contradiction": [0.7, 0.1],
+        "claim_entailment": [0.2, 0.9], "claim_contradiction": [0.6, 0.0],
     })
 
 
@@ -264,6 +266,49 @@ def test_a_web_page_holding_the_gold_article_is_the_same_article():
     scores = retrieval.evaluate(found, claims, docs)["mrr"]
     assert scores["gold"].tolist() == [0.25, 0.25]  # an empty gold document is never found
     assert scores["same article"].tolist() == [0.5, 0.5]
+
+
+# --- entailment -------------------------------------------------------------
+
+def test_repeated_articles_are_used_once():
+    article = " ".join(f"w{i}" for i in range(40))
+    docs = pd.Series({"page_1": f"Menu {article}", "g1": article, "g2": "another story", "g3": "third story"})
+    found = pd.DataFrame({"claim_id": "c1", "rank": [1, 2, 3, 4], "document": docs.index, "passage": docs.values})
+    assert entailment.distinct_articles(found, docs, 2)["document"].tolist() == ["page_1", "g2"]
+
+
+def fake_nli(pairs, cfg):
+    """Evidence that says "no" contradicts; evidence that shares the first word supports."""
+    return pd.DataFrame([
+        {"entailment": float(p.split()[0] == h.split()[0]), "contradiction": 0.9 * ("no" in p.split())} for p, h in pairs
+    ])
+
+
+def test_entailment_scores_join_and_go_stale_loudly(cfg, monkeypatch):
+    monkeypatch.setattr(entailment, "score_pairs", fake_nli)
+    evidence = pd.DataFrame({"claim_id": ["c1", "c1", "c2"], "passage": ["a yes", "b no", "z maybe"]})
+    statements = pd.DataFrame({"key": ["x", "y"], "claim_id": ["c1", "c2"], "statement": ["a thing", "a thing"]})
+    scores = entailment.score_statements(statements, evidence, cfg)
+    assert scores.values.tolist() == [["x", 1.0, 0.9], ["y", 0.0, 0.0]]  # the highest of each, over all evidence
+    with pytest.raises(ValueError, match="No evidence"):
+        entailment.score_statements(statements.assign(claim_id="c9"), evidence, cfg)
+
+    posts = pd.DataFrame({"claim_id": ["c1", "c2"], "text": ["a thing", "a thing"]})
+    folder = cfg["paths"]["processed"]
+    folder.mkdir()
+    scores.assign(claim_id=["c1", "c2"]).drop(columns="key").to_csv(folder / entailment.CLAIM_FILE, index=False)
+    scores.assign(key=entailment.post_key(posts)).to_csv(folder / entailment.POST_FILE, index=False)
+    joined = entailment.add_entailment(posts, cfg)
+    assert joined["contradiction"].tolist() == joined["claim_contradiction"].tolist() == [0.9, 0]
+    with pytest.raises(ValueError, match="matched"):
+        entailment.add_entailment(posts.assign(text="edited"), cfg)
+
+
+def test_contradiction_means_fake():
+    scores = pd.DataFrame({"entailment": [0.9, 0.1, 0.0], "contradiction": [0.0, 0.8, 0.0]})
+    result = entailment.evaluate(scores, pd.Series([0, 1, 1]))
+    assert result["accuracy"] == pytest.approx(2 / 3)  # no evidence either way is not called fake
+    assert result["auc"] == 1
 
 
 # --- splitting and training -------------------------------------------------
