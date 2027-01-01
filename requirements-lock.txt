@@ -1,3 +1,4 @@
+--extra-index-url https://download.pytorch.org/whl/cu130
 annotated-doc==0.0.7
 annotated-types==0.9.0
 anyio==4.17.0
@@ -81,7 +82,7 @@ sympy==1.14.0
 threadpoolctl==3.8.0
 tokenizers==0.23.3
 tomlkit==0.15.3
-torch==2.7.1+cu118
+torch==2.14.1+cu130
 tornado==6.6.2
 tqdm==4.70.2
 traitlets==5.16.1
