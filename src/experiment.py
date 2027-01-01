@@ -9,6 +9,7 @@ from joblib import Parallel, delayed
 from sklearn.metrics import accuracy_score, f1_score
 
 from src.data import load_table, split
+from src.entailment import add_entailment
 from src.features import build_features
 from src.models import build_model
 from src.sentiment import add_title_sentiment
@@ -44,6 +45,8 @@ def run_experiments(cfg: dict) -> pd.DataFrame:
     df = load_table(cfg, "posts")
     if any("title" in groups for groups in cfg["experiments"].values()):
         df = add_title_sentiment(df, cfg)
+    if any(g in ("entailment", "claim_entailment") for groups in cfg["experiments"].values() for g in groups):
+        df = add_entailment(df, cfg)
     plan = [(name, groups, cfg["models"]) for name, groups in cfg["experiments"].items()]
     # Always-guess-the-commonest-class baseline: real models must beat this.
     plan.append(("majority_baseline", plan[0][1], ["majority"]))

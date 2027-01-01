@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 
 from src.data import load_evidence, load_table
-from src.device import pick_device
+from src.device import run_model
 
 EMBEDDER = ("BAAI/bge-m3", "5617a9f61b028005a4858fdac845db406aefb181")  # name, fixed revision
 RERANKER = ("BAAI/bge-reranker-v2-m3", "953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e")
@@ -36,48 +36,25 @@ def split_passages(docs: pd.Series, words: int, overlap: int) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=["document", "text"])
 
 
-def _run_model(auto_class, model_id: tuple[str, str], inputs: list, read_output, cfg: dict) -> np.ndarray:
-    """Tokenise `inputs` (texts, or pairs of texts), run the model and keep the input order."""
-    import torch
-    from transformers import AutoTokenizer
-
-    name, revision = model_id
-    where = {"revision": revision, "cache_dir": str(cfg["paths"]["cache"])}
-    device = pick_device(cfg["device"])
-    dtype = torch.float16 if device.startswith("cuda") else torch.float32
-    tokenizer = AutoTokenizer.from_pretrained(name, **where)
-    model = auto_class.from_pretrained(name, dtype=dtype, **where).to(device).eval()
-
-    # Similar lengths together: less padding. Longest first: too little memory shows at once.
-    order = sorted(range(len(inputs)), key=lambda i: -len("".join(inputs[i])))
-    size, outputs = cfg["batch_size"], []
-    for n, start in enumerate(range(0, len(order), size)):
-        batch = [inputs[i] for i in order[start : start + size]]
-        tokens = tokenizer(batch, return_tensors="pt", padding=True, truncation=True, max_length=MAX_TOKENS)
-        with torch.inference_mode():
-            outputs.append(read_output(model(**tokens.to(device))).float().cpu().numpy())
-        if n % 100 == 0:
-            print(f"  {name}: {start + len(batch):,} of {len(order):,}", flush=True)
-    result = np.concatenate(outputs)
-    result[order] = result.copy()
-    return result
-
-
 def embed(texts: list[str], cfg: dict) -> np.ndarray:
     """One vector of length 1 per text, so a dot product is the cosine similarity."""
     from torch.nn.functional import normalize
     from transformers import AutoModel
 
-    return _run_model(AutoModel, EMBEDDER, texts, lambda o: normalize(o.last_hidden_state[:, 0].float(), dim=1), cfg)
+    def read(output, model):
+        return normalize(output.last_hidden_state[:, 0].float(), dim=1)
+
+    return run_model(AutoModel, EMBEDDER, texts, read, cfg, MAX_TOKENS)
 
 
 def rerank_scores(pairs: list[tuple[str, str]], cfg: dict) -> np.ndarray:
     """Relevance from 0 to 1 for each (claim, passage) pair."""
     from transformers import AutoModelForSequenceClassification
 
-    return _run_model(
-        AutoModelForSequenceClassification, RERANKER, pairs, lambda o: o.logits[:, 0].float().sigmoid(), cfg
-    )
+    def read(output, model):
+        return output.logits[:, 0].float().sigmoid()
+
+    return run_model(AutoModelForSequenceClassification, RERANKER, pairs, read, cfg, MAX_TOKENS)
 
 
 def embed_cached(texts: list[str], cfg: dict) -> np.ndarray:

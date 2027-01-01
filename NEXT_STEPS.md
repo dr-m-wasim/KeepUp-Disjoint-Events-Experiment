@@ -1,7 +1,7 @@
 # Next steps
 
-Handoff for continuing on a new machine. Steps 1 to 3 are done; steps 4 to 7 remain.
-If you work with Claude Code there, start with: *"Read NEXT_STEPS.md and start step 4."*
+Handoff for continuing on a new machine. Steps 1 to 4 are done; steps 5 to 7 remain.
+If you work with Claude Code there, start with: *"Read NEXT_STEPS.md and start step 5."*
 
 ## 1. Move the project
 
@@ -38,7 +38,7 @@ as fast as 32 or 64, and `jobs: 6` as fast as 10.
 Check that you get:
 
 - `prepare`: 1,024 posts, 69,314 comments, 188 claims
-- tests: 64 passed
+- tests: 67 passed
 - `train`, mean test F1 over 10 seeds (the third decimal may differ with other versions):
 
 | Experiment | Random split | Event split |
@@ -49,6 +49,11 @@ Check that you get:
 | user | 0.568 | 0.542 |
 | all_numeric | 0.647 | 0.536 |
 | text_and_numeric | 0.734 | 0.540 |
+| entailment | 0.571 | 0.502 |
+| claim_entailment | 0.756 | 0.467 |
+| text_and_entailment | 0.732 | 0.556 |
+| text_and_claim_entailment | 0.739 | 0.549 |
+| text_numeric_entailment | 0.737 | 0.544 |
 | majority_baseline | 0.344 | 0.344 |
 
 Another baseline to keep in view: predicting the commonest training label of a post's event, with no text at all,
@@ -71,7 +76,10 @@ gives accuracy 0.775 on random 90/10 splits and 0.517 on held-out events (see th
       `cricket_stadium_chants`, `trump_on_imran_khan`, `richard_grenell`. Settle this before step 5,
       because changing it changes the event split.
 - [ ] Unrelated events share a post URL: `eid21`/`eid97` and `eid49`/`eid51`. Probably copy-paste slips.
-- [ ] Gold document `g142` is empty. If you have the article, paste it into `data/raw/evidence/g142.txt` and run `python run.py retrieve` again.
+- [ ] Claim `c10` ("Scam alert: viral video spreads false information about US visa...") is labelled fake, but the
+      evidence agrees with it. Check the label.
+- [ ] Gold document `g142` is empty. If you have the article, paste it into `data/raw/evidence/g142.txt` and run `python run.py retrieve` and
+      `python run.py entail` again.
 
 ## 5. Remaining steps
 
@@ -95,34 +103,29 @@ gives accuracy 0.775 on random 90/10 splits and 0.517 on held-out events (see th
 - The 13 Urdu claims score lower (same article, re-ranked: 0.744), but every one is found.
 - `g183` and `g184` are also copies of each other, apart from capitals, spaces or punctuation.
 
-### Step 4: entailment (paper: mean probability 0.80)
+### Step 4: entailment (done; paper: mean probability 0.80)
 
-Goal: how strongly the retrieved evidence supports or contradicts each claim.
-Original: `backup/Entailment_task.ipynb`.
+`python run.py entail` runs `src/entailment.py` (about 2 minutes). Premise = evidence, hypothesis = claim or post,
+with mDeBERTa (multilingual, in full precision because it fails in half). It uses the best passage of the top 3
+different articles and keeps the highest entailment and the highest contradiction.
 
-What to correct:
+A statement is called fake if contradiction is higher than entailment; nothing is fitted:
 
-- `NorGLM/Entailment` is a **Norwegian** model. Use a multilingual one that covers Urdu, for example
-  `MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7`, or `joeddav/xlm-roberta-large-xnli`, which the
-  paper also names.
-- It passed the claim as the premise. It should be premise = evidence, hypothesis = claim.
-- It added "neutral" to "entailment" and called the sum positive. Keep entailment and contradiction separate.
-- It compared "positive" with claim label 1 as if 1 meant true. Label 1 means fake, so *contradiction* should go
-  with label 1.
-- Read the label order from `model.config.id2label`; do not hard-code it.
+| Compared with | Accuracy | Macro F1 | AUC | Always "fake": accuracy | Always "fake": macro F1 |
+|---|---|---|---|---|---|
+| 188 claims, claim label | 0.590 | 0.568 | 0.600 | 0.697 | 0.411 |
+| 1,024 posts, post label | 0.560 | 0.560 | 0.563 | 0.524 | 0.344 |
 
-Build `src/entailment.py`: score each claim against its top passages, save the highest entailment and highest
-contradiction per claim, and add an `entailment` feature group.
-
-Measure: accuracy and macro F1 against `claim_label`. Always answering "fake" already gives 0.70 accuracy. A mean
-probability, as in the paper, does not show whether a model is right.
-
-From step 3: the top 10 often holds the same article twice (`g*` and `page_*`), so remove repeats before combining
-passages. Many documents are fact-checks that state the verdict ("The claim is false"). They stay in as evidence
-(see section 3). Say so in the write-up: for a new story, no fact-check may exist yet.
-
-Watch out: a claim-level score is identical for every post in an event, so on the random split it can act as an
-event fingerprint. Consider also scoring the **post text** against the evidence, which differs per post.
+- The signal is weak, and it does not improve the text model on either split.
+- **Event fingerprint:** `claim_entailment` alone scores 0.756 on the random split, above text, but 0.467 on unseen
+  events. All posts of an event share its values, so the model recognises the event, not the truth. The paper's
+  entailment feature is per claim as well. Use the per-post group `entailment` in step 6, and report
+  `claim_entailment` as evidence of the leak.
+- Main cause of errors: a fact-check repeats the false claim before rejecting it, and the model reads that as support.
+  54 of 131 fake claims are called true this way or similarly.
+- The settings were fixed before scoring. Checked afterwards on the claims: 1 or 5 articles (AUC 0.557, 0.590) and
+  60-word passages (0.508 to 0.495) are no better. Do not pick settings by these labels.
+- Fact-checks are included as evidence (section 3). Say so in the write-up: for a new story, none may exist yet.
 
 ### Step 5: stance detection (paper: F1 0.68, accuracy 0.73)
 

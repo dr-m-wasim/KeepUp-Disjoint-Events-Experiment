@@ -66,6 +66,19 @@ def user(df: pd.DataFrame) -> pd.DataFrame:
     })
 
 
+@feature_group("entailment")
+def entailment(df: pd.DataFrame) -> pd.DataFrame:
+    """How far the evidence supports or contradicts the post's own text."""
+    return df[["entailment", "contradiction"]]
+
+
+@feature_group("claim_entailment")
+def claim_entailment(df: pd.DataFrame) -> pd.DataFrame:
+    """The same for the event's claim. All posts of an event share these values, so on the
+    random split they can tell a model which event a post belongs to."""
+    return df[["claim_entailment", "claim_contradiction"]]
+
+
 def build_features(df: pd.DataFrame, groups: list[str]) -> pd.DataFrame:
     unknown = set(groups) - set(GROUPS) - {TEXT}
     if unknown:
