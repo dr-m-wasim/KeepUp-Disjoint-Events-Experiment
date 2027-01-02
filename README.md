@@ -17,6 +17,7 @@ python run.py entail     # compare claims and posts with the evidence (downloads
 python run.py stance     # label comments (about 65 minutes on an RTX 4060 Ti; can be stopped and continued)
 python run.py train      # run the experiments in config.yaml
 python run.py fusion     # train the KeepUp model and its ablations (about 30 minutes)
+python run.py compare    # compare all models on both splits
 pytest                   # run the checks
 ```
 
@@ -42,9 +43,9 @@ python run.py publish --repo USER/NAME     # optional: private upload to Hugging
 - [x] 4. Entailment
 - [x] 5. Stance detection (paper: F1 0.68)
 - [x] 6. Fusion model and ablations (paper: F1 0.78)
-- [ ] 7. Event-disjoint comparison
+- [x] 7. Event-disjoint comparison
 
-Details of the remaining steps, and how to move to another machine, are in `NEXT_STEPS.md`.
+Results of every step, and how to move to another machine, are in `NEXT_STEPS.md`.
 
 ## Layout
 
@@ -59,6 +60,7 @@ Details of the remaining steps, and how to move to another machine, are in `NEXT
 | `src/entailment.py` | Does the evidence support or contradict each claim and post |
 | `src/stance.py` | Train and score stance networks for every split |
 | `src/fusion.py` | The KeepUp fusion model and its ablations |
+| `src/compare.py` | Final comparison, with intervals over stories |
 | `src/stance_model.py` | The stance model for use in other programs |
 | `src/export.py` | Train, save and upload the final stance model |
 | `src/device.py` | Choose GPU or CPU and run language models |

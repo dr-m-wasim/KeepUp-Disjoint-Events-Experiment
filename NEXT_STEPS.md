@@ -1,7 +1,7 @@
 # Next steps
 
-Handoff for continuing on a new machine. Steps 1 to 6 are done; step 7 remains.
-If you work with Claude Code there, start with: *"Read NEXT_STEPS.md and start step 7."*
+Handoff for continuing on a new machine. All seven steps are done; section 5 holds the results.
+If you work with Claude Code there, start with: *"Read NEXT_STEPS.md."*
 
 ## 1. Move the project
 
@@ -38,7 +38,7 @@ as fast as 32 or 64, and `jobs: 6` as fast as 10.
 Check that you get:
 
 - `prepare`: 1,024 posts, 69,314 comments, 188 claims
-- tests: 80 passed
+- tests: 83 passed
 - `train`, mean test F1 over 10 seeds (the third decimal may differ with other versions):
 
 | Experiment | Random split | Event split |
@@ -193,27 +193,56 @@ Test macro F1 over 10 seeds: mean ± standard deviation (variance).
 - The numeric branch has more than the paper's 14 inputs: entailment and contradiction are separate, and the number of
   comments and markers for missing values are added.
 
-### Step 7: event-disjoint comparison
+### Step 7: event-disjoint comparison (done)
 
-This is the new contribution. One table, each row on both splits:
+`python run.py compare` runs `src/compare.py` (seconds; needs `train` and `fusion` first). It checks that every model was
+tested on the same posts, and writes `results/comparison*.csv`: scores, drops, differences and a table per story.
 
-1. Commonest label
-2. Commonest label of the post's event (no text)
-3. TF-IDF on the title, and on title + comments (step 6 computed the second in a one-off script; add it properly)
-4. The fusion model
-5. The ablations
+Test macro F1. "Seeds" is mean ± standard deviation over 10 seeds (variances are in `comparison.csv`). "Pooled" scores
+all posts of a full set of 5 folds together; brackets hold a 95% interval from resampling whole stories 5,000 times.
 
-Report:
+| Model | Random, seeds | Event, seeds | Random, pooled | Event, pooled | Change, pooled |
+|---|---|---|---|---|---|
+| Commonest label | 0.344 ± 0.001 | 0.344 ± 0.005 | 0.344 (0.313 to 0.382) | 0.344 (0.313 to 0.382) | +0.000 (+0.000 to +0.000) |
+| Commonest label of the post's event (no text) | 0.753 ± 0.030 | 0.344 ± 0.005 | 0.753 (0.693 to 0.812) | 0.344 (0.313 to 0.382) | -0.409 (-0.471 to -0.342) |
+| TF-IDF, title | 0.742 ± 0.036 | 0.562 ± 0.053 | 0.742 (0.687 to 0.776) | 0.577 (0.500 to 0.631) | -0.166 (-0.234 to -0.109) |
+| TF-IDF, title + comments | 0.705 ± 0.037 | 0.588 ± 0.056 | 0.706 (0.658 to 0.738) | 0.600 (0.537 to 0.639) | -0.106 (-0.162 to -0.063) |
+| **KeepUp, all features** | 0.702 ± 0.049 | 0.601 ± 0.075 | 0.705 (0.656 to 0.737) | 0.615 (0.553 to 0.652) | -0.090 (-0.146 to -0.050) |
+| Title only | 0.738 ± 0.035 | 0.584 ± 0.045 | 0.739 (0.691 to 0.771) | 0.596 (0.545 to 0.638) | -0.143 (-0.192 to -0.095) |
+| Title + comments | 0.693 ± 0.045 | 0.584 ± 0.066 | 0.695 (0.639 to 0.730) | 0.604 (0.555 to 0.638) | -0.090 (-0.134 to -0.049) |
+| Title + user features | 0.745 ± 0.056 | 0.558 ± 0.058 | 0.746 (0.703 to 0.780) | 0.576 (0.521 to 0.612) | -0.170 (-0.231 to -0.122) |
+| Content + social engagement | 0.694 ± 0.044 | 0.582 ± 0.045 | 0.698 (0.651 to 0.735) | 0.594 (0.551 to 0.622) | -0.105 (-0.147 to -0.065) |
+| Content + user profiling | 0.709 ± 0.034 | 0.579 ± 0.070 | 0.711 (0.664 to 0.750) | 0.589 (0.543 to 0.628) | -0.122 (-0.163 to -0.081) |
+| All, without entailment | 0.702 ± 0.032 | 0.571 ± 0.079 | 0.704 (0.657 to 0.737) | 0.590 (0.531 to 0.628) | -0.114 (-0.169 to -0.071) |
+| All, without stance and entailment | 0.708 ± 0.041 | 0.584 ± 0.071 | 0.708 (0.653 to 0.744) | 0.600 (0.538 to 0.639) | -0.108 (-0.163 to -0.064) |
+| KeepUp with entailment per claim | 0.705 ± 0.044 | 0.604 ± 0.077 | 0.706 (0.649 to 0.744) | 0.618 (0.564 to 0.652) | -0.088 (-0.133 to -0.049) |
 
-- Mean and standard deviation over seeds, and the drop from random to event for each model.
-- Differences between models seed by seed, since they share the same splits. Seeds reuse the same posts, so they
-  are not independent; do not treat 10 seeds as 10 separate experiments in a significance test.
-- Results with the test posts of a full set of 5 folds pooled, because stories differ a lot in size (the largest
-  has 142 posts).
-- Which stories the model gets wrong.
+What this supports:
 
-Say in the write-up that results differ from the paper partly because the pipeline was corrected, and that the
-claim labels in the workbook were revised.
+- **Random splits reward knowing the event.** The commonest training label of a post's event, without reading the post,
+  scores 0.753: above every model in this table, and above KeepUp by 0.048 (0.001 to 0.103). On unseen events it falls to 0.344.
+- **Every model that reads posts drops on unseen stories**, by 0.088 to 0.170, and no interval includes zero.
+- All of them still beat the commonest label there (KeepUp by 0.271, 0.192 to 0.318), so they learn something that carries over.
+- **KeepUp is not shown to beat TF-IDF on the same text**: +0.015 on unseen events (-0.015 to +0.046), -0.001 random.
+- Removing entailment costs KeepUp 0.025 on unseen events (0.003 to 0.049; 9 of 10 seeds). This is the only ablation with
+  the full feature set whose interval excludes zero, and only just. With 12 comparisons per split, one such result can
+  be chance: call it suggestive. Stance shows no benefit.
+
+Errors of KeepUp on unseen stories:
+
+- It calls too much fake: it finds 70% of fake posts but recognises only 54% of true ones (random split: 77% and 65%).
+- Of the 24 stories with 10 or more posts it is right less than half the time on 6: Sharia courts (`eid67`), student
+  federation (`eid186`), Arshad Nadeem, Toronto Pearson (`eid47`), Crusteez, and the Pakistan-Afghanistan border. Arshad Nadeem is
+  the largest of them (56 posts, 75% true, 38% right).
+- It does worst on YouTube and Twitter posts (57%), better on Facebook (63%) and Instagram (67%). Urdu script and other
+  posts are equally hard (63% and 62%).
+
+Limits to state in the write-up:
+
+- Results differ from the paper partly because the pipeline was corrected, and the claim labels were revised.
+- The intervals cover which stories were collected, not retraining, and are not corrected for the number of comparisons.
+- Stories were grouped by hand (`stories.yaml`). Fact-checks are part of the evidence.
+- Seeds share posts, so do not run a significance test that treats them as 10 experiments.
 
 ## 6. Adding code
 
