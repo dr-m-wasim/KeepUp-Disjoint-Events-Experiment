@@ -117,6 +117,8 @@ def publish_stance(cfg: dict, name: str) -> None:
     missing = [f for f in files if not (folder / f).exists()]
     if missing:
         raise FileNotFoundError(f"{missing} not in {folder}; run `python run.py export` first")
+    card = folder / "README.md"
+    card.write_text(card.read_text(encoding="utf-8").replace("USER/NAME", name), encoding="utf-8")
     api = HfApi()
     api.create_repo(name, private=True, exist_ok=True)
     done = api.upload_folder(repo_id=name, folder_path=folder, allow_patterns=files, commit_message="Upload stance model")
