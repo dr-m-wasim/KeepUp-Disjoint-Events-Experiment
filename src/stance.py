@@ -45,24 +45,21 @@ class TokenVectors:
         return self.vectors[index.clamp(max=len(self.vectors) - 1)].float(), lengths
 
 
-def encode_comments(comments: pd.DataFrame, posts: pd.DataFrame, cfg: dict) -> TokenVectors:
+def load_tokenizer(cfg: dict):
+    from transformers import AutoTokenizer
+
+    return AutoTokenizer.from_pretrained(MODEL[0], revision=MODEL[1], cache_dir=str(cfg["paths"]["cache"]))
+
+
+def encode_inputs(inputs: list[list[int]], tokenizer, cfg: dict) -> TokenVectors:
+    """Run the frozen language model once over ready-made lists of token numbers."""
     import torch
-    from transformers import AutoModel, AutoTokenizer
+    from transformers import AutoModel
 
-    from src.stance_model import join_ids, token_ids
-
-    name, revision = MODEL
-    where = {"revision": revision, "cache_dir": str(cfg["paths"]["cache"])}
     device = pick_device(cfg["device"])
-    tokenizer = AutoTokenizer.from_pretrained(name, **where)
     dtype = torch.float16 if device.startswith("cuda") else torch.float32
-    model = AutoModel.from_pretrained(name, dtype=dtype, **where).to(device).eval()
-
-    post_ids = dict(zip(posts["post_id"], token_ids(tokenizer, posts["text"].fillna("").tolist(), MAX_POST)))
-    inputs = [
-        join_ids(tokenizer, post_ids[p], c)
-        for p, c in zip(comments["post_id"], token_ids(tokenizer, comments["text"].tolist(), MAX_COMMENT))
-    ]
+    model = AutoModel.from_pretrained(MODEL[0], revision=MODEL[1], cache_dir=str(cfg["paths"]["cache"]), dtype=dtype)
+    model = model.to(device).eval()
     lengths = np.array([len(i) for i in inputs])
     starts = np.cumsum(lengths) - lengths
     vectors = torch.empty((int(lengths.sum()), model.config.hidden_size), dtype=torch.float16, device=device)
@@ -74,8 +71,20 @@ def encode_comments(comments: pd.DataFrame, posts: pd.DataFrame, cfg: dict) -> T
             hidden = model(**batch).last_hidden_state
         for row, i in enumerate(ids):
             vectors[starts[i] : starts[i] + lengths[i]] = hidden[row, : lengths[i]]
-    print(f"encoded {len(inputs):,} comments, {vectors.nbytes / 2**30:.1f} GB")
+    print(f"encoded {len(inputs):,} texts, {vectors.nbytes / 2**30:.1f} GB")
     return TokenVectors(vectors, lengths)
+
+
+def encode_comments(comments: pd.DataFrame, posts: pd.DataFrame, cfg: dict) -> TokenVectors:
+    from src.stance_model import join_ids, token_ids
+
+    tokenizer = load_tokenizer(cfg)
+    post_ids = dict(zip(posts["post_id"], token_ids(tokenizer, posts["text"].fillna("").tolist(), MAX_POST)))
+    inputs = [
+        join_ids(tokenizer, post_ids[p], c)
+        for p, c in zip(comments["post_id"], token_ids(tokenizer, comments["text"].tolist(), MAX_COMMENT))
+    ]
+    return encode_inputs(inputs, tokenizer, cfg)
 
 
 def mixed_precision(device):

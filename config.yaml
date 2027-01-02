@@ -68,3 +68,24 @@ experiments:
   text_and_stance: [text, stance]
   text_and_human_stance: [text, human_stance]
   all_features: [text, title, engagement, user, entailment, stance]
+
+# The KeepUp fusion model, with the settings of Table 6 in the paper.
+fusion:
+  max_epochs: 30
+  patience: 5
+  batch_size: 32
+  learning_rate: 0.001
+  dropout: 0.4
+
+# The paper's ablations (Table 10). "Content" there means title, comments and title features.
+fusion_experiments:
+  title_only: {text: title, features: []}
+  title_comments: {text: title_comments, features: []}
+  title_user: {text: title, features: [user]}
+  content_engagement: {text: title_comments, features: [title, engagement]}
+  content_user: {text: title_comments, features: [title, user]}
+  without_entailment: {text: title_comments, features: [title, engagement, user, stance]}
+  without_stance_entailment: {text: title_comments, features: [title, engagement, user]}
+  keepup: {text: title_comments, features: [title, engagement, user, stance, entailment]}
+  # Not in the paper's table: entailment per claim, as the original had it. Shows the event fingerprint.
+  keepup_claim_entailment: {text: title_comments, features: [title, engagement, user, stance, claim_entailment]}
