@@ -1,7 +1,7 @@
 # Next steps
 
-Handoff for continuing on a new machine. Steps 1 to 5 are done; steps 6 and 7 remain.
-If you work with Claude Code there, start with: *"Read NEXT_STEPS.md and start step 6."*
+Handoff for continuing on a new machine. Steps 1 to 6 are done; step 7 remains.
+If you work with Claude Code there, start with: *"Read NEXT_STEPS.md and start step 7."*
 
 ## 1. Move the project
 
@@ -38,7 +38,7 @@ as fast as 32 or 64, and `jobs: 6` as fast as 10.
 Check that you get:
 
 - `prepare`: 1,024 posts, 69,314 comments, 188 claims
-- tests: 74 passed
+- tests: 80 passed
 - `train`, mean test F1 over 10 seeds (the third decimal may differ with other versions):
 
 | Experiment | Random split | Event split |
@@ -156,41 +156,42 @@ card and `stance_model.py`, which works without this project. `python run.py pub
 folder to Hugging Face as a private repository (log in first with `hf auth login`). Choose a licence and check that
 sharing is allowed before making it public. The detector itself is to be exported after step 6.
 
-### Step 6: fusion model and ablations (paper: F1 0.78)
+### Step 6: fusion model and ablations (done; paper: F1 0.78)
 
-Original: `backup/final_fake_news_detection_with_abalation_study.ipynb`. Settings are in Table 6 of the paper.
+`python run.py fusion` runs `src/fusion.py` (180 networks, about 30 minutes; it continues where it stopped). The sizes
+and training settings are those of the paper's Table 6. The problems of the original are corrected: token sequences
+instead of one average vector, title first, padding ignored, scaling fitted on training data, best epoch chosen on
+validation F1. Predictions for every test post are in `results/fusion_predictions.csv`, for step 7.
 
-Architecture: XLM-RoBERTa text vectors into (a) a CNN, 768 > 64 > 32, and (b) a BiGRU with hidden size 64 and
-attention; 14 numeric features into (c) a 32-unit layer; join (32 + 128 + 32 = 192) and classify. Dropout 0.4,
-batch 32, Adam at 0.001, early stopping with patience 5.
+Test macro F1 over 10 seeds: mean ± standard deviation (variance).
 
-What to correct:
+| Configuration | Paper | Random split | Event split |
+|---|---|---|---|
+| Title only | 0.70 | 0.738 ± 0.035 (0.00126) | 0.584 ± 0.045 (0.00200) |
+| Title + comments | 0.75 | 0.693 ± 0.045 (0.00205) | 0.584 ± 0.066 (0.00435) |
+| Title + user features | 0.73 | 0.745 ± 0.056 (0.00317) | 0.558 ± 0.058 (0.00342) |
+| Content + social engagement | 0.72 | 0.694 ± 0.044 (0.00193) | 0.582 ± 0.045 (0.00201) |
+| Content + user profiling | 0.76 | 0.709 ± 0.034 (0.00113) | 0.579 ± 0.070 (0.00489) |
+| All, without entailment | 0.76 | 0.702 ± 0.032 (0.00102) | 0.571 ± 0.079 (0.00621) |
+| All, without stance and entailment | 0.73 | 0.708 ± 0.041 (0.00167) | 0.584 ± 0.071 (0.00507) |
+| All features (KeepUp) | 0.78 | 0.702 ± 0.049 (0.00240) | 0.601 ± 0.075 (0.00560) |
+| KeepUp with entailment per claim |  | 0.705 ± 0.044 (0.00191) | 0.604 ± 0.077 (0.00599) |
+| TF-IDF, title | | 0.742 ± 0.036 (0.00132) | 0.562 ± 0.053 (0.00283) |
+| TF-IDF, title + comments | | 0.705 ± 0.037 (0.00136) | 0.588 ± 0.056 (0.00309) |
 
-- Failed joins left entailment, title length, sentiment and clickbait at 0, and left the title out of the text.
-  This is already solved in our tables.
-- It averaged the text into **one** vector first, so the CNN and BiGRU saw a sequence of length 1 and could not
-  use word order. Feed them the token vectors.
-- It chose the best epoch on the test set, which had 103 posts. Use validation F1.
-- Numeric features were not scaled. Fit the scaling and gap-filling on training data only.
-- Put the title before the comments, so cutting at 512 tokens never removes it.
-
-The paper's 14 numeric features: likes, comments, followers, followings, verified, account age, four stance values,
-entailment, title length, sentiment, clickbait.
-
-Ablations (paper's Table 10, F1). Run each on both splits with all 10 seeds:
-
-| Configuration | Paper F1 |
-|---|---|
-| Title only | 0.70 |
-| Title + comments | 0.75 |
-| Title + user features | 0.73 |
-| Content + social engagement | 0.72 |
-| Content + user profiling | 0.76 |
-| All, without entailment | 0.76 |
-| All, without stance and entailment | 0.73 |
-| All features (KeepUp) | 0.78 |
-
-Steps 1 and 2 already show that TF-IDF text alone reaches 0.742 on the random split, so include it as a baseline.
+- **The paper's 0.78 is not reproduced** once the pipeline is corrected: 0.702 on the random split.
+- **KeepUp does not clearly beat TF-IDF on the same text**: -0.003 random (6 of 10 seeds better), +0.013 event (7 of 10).
+- On the random split the title alone is as good as anything; adding comments lowers F1 by 0.044 (worse in 9 of 10).
+- On unseen events KeepUp has the highest mean of the paper's configurations (0.601), but the differences are
+  smaller than the spread over seeds. Entailment helps most consistently (+0.031, 9 of 10 seeds); stance does not help.
+- Entailment per claim, which on its own identifies the event (step 4), makes no difference inside this model.
+- Validation F1 is higher than test F1, most of all on the event split (0.649 against 0.583).
+- The original picked its best epoch on its 103 test posts, from one split. That may explain part of its 0.78; not tested.
+- **Check before comparing with Table 10:** its rows do not seem to match the notebook. The notebook's text was title +
+  comments in every configuration; the row "Title only" matches its output for title + title features, and "Title + User
+  Behavior" its output for "only title". Here each configuration is built as the paper describes it.
+- The numeric branch has more than the paper's 14 inputs: entailment and contradiction are separate, and the number of
+  comments and markers for missing values are added.
 
 ### Step 7: event-disjoint comparison
 
@@ -198,7 +199,7 @@ This is the new contribution. One table, each row on both splits:
 
 1. Commonest label
 2. Commonest label of the post's event (no text)
-3. TF-IDF text
+3. TF-IDF on the title, and on title + comments (step 6 computed the second in a one-off script; add it properly)
 4. The fusion model
 5. The ablations
 

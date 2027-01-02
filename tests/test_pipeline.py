@@ -7,9 +7,9 @@ from src.cleaning import clean_platform, normalise_labels, parse_count, parse_da
 from src.config import load_config
 from src.device import pick_device
 from src.data import STANCES, WORKBOOK, load_evidence, load_stories, load_table, prepare, split
-from src.experiment import run_experiments
+from src.experiment import run_experiments, summarise
 from src.features import GROUPS
-from src import entailment, export, retrieval, sentiment, stance
+from src import entailment, export, fusion, retrieval, sentiment, stance
 
 
 def write_workbook(folder, n_posts=200, n_events=40):
@@ -432,6 +432,66 @@ def test_old_stance_results_are_not_reused(cfg):
         stance.load_stance(posts, comments, cfg, 0, "event")
 
 
+# --- fusion -----------------------------------------------------------------
+
+def test_title_is_never_cut_by_comments():
+    posts = pd.DataFrame({"post_id": [1, 2], "text": ["a bb ccc", "word " * 600]})
+    comments = pd.DataFrame({"post_id": [1, 1, 2], "text": ["dddd " * 600, "e", "f"]})
+    short, long = fusion.text_inputs(WordTokenizer(), posts, comments, "title_comments")
+    assert short[:7] == [1, 4, 5, 6, 2, 2, 7] and len(short) == len(long) == fusion.MAX_TOKENS
+    assert fusion.text_inputs(WordTokenizer(), posts, comments, "title")[0] == [1, 4, 5, 6, 2]
+
+
+def test_numeric_features_learn_only_from_training_rows():
+    features = pd.DataFrame({"a": [1.0, 3.0, np.nan, 1000.0]})
+    table = fusion.numeric_table(features, np.array([0, 1, 2]), 4)
+    changed = fusion.numeric_table(features.assign(a=[1.0, 3.0, np.nan, -5.0]), np.array([0, 1, 2]), 4)
+    np.testing.assert_array_equal(table[:3], changed[:3])
+    assert table[2, 0] == pytest.approx(0)  # the gap got the training median
+
+
+@pytest.mark.parametrize("source", ["text", "numeric"])
+def test_fusion_learns_from_each_input_and_ignores_padding(cfg, source):
+    import torch
+    torch.manual_seed(0)
+    labels, lengths = np.arange(160) % 2, 3 + np.arange(160) % 7
+    vectors, numeric = torch.randn(int(lengths.sum()), 8), torch.randn(160, 3)
+    if source == "text":
+        vectors[torch.as_tensor(np.cumsum(lengths) - 2), 0] += torch.as_tensor(labels) * 8.0
+    else:
+        numeric[:, 1] += torch.as_tensor(labels) * 6.0
+    tokens = stance.TokenVectors(vectors.half(), lengths)
+    network, f1, _ = fusion.train_network(tokens, numeric, labels, np.arange(100), np.arange(100, 130), cfg["fusion"], seed=0)
+    rows = np.arange(130, 160)
+    together = fusion.predict(network, tokens, numeric, rows)
+    assert ((together > 0.5) == labels[rows]).mean() > 0.85
+    alone = np.concatenate([fusion.predict(network, tokens, numeric, rows[[i]]) for i in range(30)])
+    np.testing.assert_allclose(together, alone, atol=1e-4)
+
+
+def test_fusion_run_can_be_continued(cfg, monkeypatch):
+    import torch
+    monkeypatch.setattr(fusion, "load_tokenizer", lambda cfg: WordTokenizer())
+    encoded = []
+
+    def fake_encode(inputs, tokenizer, cfg):
+        encoded.append(len(inputs))
+        return stance.TokenVectors(torch.randn(sum(map(len, inputs)), 8).half(), [len(i) for i in inputs])
+
+    monkeypatch.setattr(fusion, "encode_inputs", fake_encode)
+    monkeypatch.setattr(sentiment, "score_texts", fake_scores)
+    monkeypatch.setattr("src.features.CLICKBAIT", ["shocking"])
+    cfg["fusion"] = {**cfg["fusion"], "max_epochs": 1}
+    cfg["fusion_experiments"] = {"a": {"text": "title", "features": []}, "b": {"text": "title_comments", "features": ["title"]}}
+    prepare(cfg)
+    sentiment.save_title_sentiment(load_table(cfg, "posts"), cfg)
+    first = fusion.run_fusion(cfg)
+    pd.testing.assert_frame_equal(first, fusion.run_fusion(cfg))
+    assert encoded == [200, 200]  # the second run only read saved results
+    saved = pd.read_csv(cfg["paths"]["results"] / "fusion_predictions.csv")
+    assert set(saved["experiment"]) == {"a", "b"} and set(saved["split"]) == {"random", "event"}
+
+
 # --- splitting and training -------------------------------------------------
 
 def check_splits(posts, cfg):
@@ -457,6 +517,12 @@ def test_splits_on_small_data(cfg):
 
 def fake_scores(texts, *args):
     return [len(t) % 7 / 7 for t in texts]
+
+
+def test_summary_shows_mean_and_spread_over_seeds():
+    runs = pd.DataFrame({"split": "event", "experiment": "a", "seed": [0, 1, 2], "test_f1": [0.5, 0.6, 0.7], "test_accuracy": 0.5})
+    row = summarise(runs).loc[("event", "a")]
+    assert row[["test_f1_mean", "test_f1_std", "test_f1_var"]].tolist() == pytest.approx([0.6, 0.1, 0.01])
 
 
 def test_full_run(cfg, monkeypatch):

@@ -51,14 +51,14 @@ def run_once(
     }
 
 
-def run_experiments(cfg: dict) -> pd.DataFrame:
-    df = load_table(cfg, "posts")
-    if any("title" in groups for groups in cfg["experiments"].values()):
+def load_inputs(cfg: dict, used: set[str]) -> tuple[pd.DataFrame, dict]:
+    """The posts with every column the used feature groups need, and the predicted stance
+    per (split, seed), which is joined later because it differs for each of them."""
+    df, stance = load_table(cfg, "posts"), {}
+    if "title" in used:
         df = add_title_sentiment(df, cfg)
-    if any(g in ("entailment", "claim_entailment") for groups in cfg["experiments"].values() for g in groups):
+    if used & {"entailment", "claim_entailment"}:
         df = add_entailment(df, cfg)
-    used = {g for groups in cfg["experiments"].values() for g in groups}
-    stance = {}
     if used & {"stance", "human_stance"}:
         comments = load_table(cfg, "comments")
         if "stance" in used:
@@ -67,6 +67,22 @@ def run_experiments(cfg: dict) -> pd.DataFrame:
                 for s in cfg["split"]["strategies"] for seed in cfg["seeds"]
             }
         df = add_comment_totals(df, comments)
+    return df, stance
+
+
+def summarise(runs: pd.DataFrame) -> pd.DataFrame:
+    """Mean and spread over seeds for every split and experiment."""
+    summary = (
+        runs.groupby(["split", "experiment"], sort=False)[["test_f1", "test_accuracy"]]
+        .agg(["mean", "std", "var"])
+    )
+    summary.columns = ["_".join(c) for c in summary.columns]
+    # Variances are squares of small numbers, so three decimals would hide them.
+    return summary.round({c: 5 if c.endswith("_var") else 3 for c in summary.columns})
+
+
+def run_experiments(cfg: dict) -> pd.DataFrame:
+    df, stance = load_inputs(cfg, {g for groups in cfg["experiments"].values() for g in groups})
     plan = [(name, groups, cfg["models"]) for name, groups in cfg["experiments"].items()]
     # Always-guess-the-commonest-class baseline: real models must beat this.
     plan.append(("majority_baseline", plan[0][1], ["majority"]))
@@ -80,12 +96,7 @@ def run_experiments(cfg: dict) -> pd.DataFrame:
     rows = [{"experiment": job[1], **score} for job, score in zip(jobs, scores)]
 
     runs = pd.DataFrame(rows)
-    summary = (
-        runs.groupby(["split", "experiment"], sort=False)[["test_f1", "test_accuracy"]]
-        .agg(["mean", "std"])
-        .round(3)
-    )
-    summary.columns = ["_".join(c) for c in summary.columns]
+    summary = summarise(runs)
 
     out = cfg["paths"]["results"]
     out.mkdir(parents=True, exist_ok=True)

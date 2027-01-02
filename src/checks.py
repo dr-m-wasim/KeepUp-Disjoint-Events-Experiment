@@ -3,7 +3,7 @@ import pandas as pd
 
 
 def safe_merge(
-    left: pd.DataFrame, right: pd.DataFrame, on: str, min_match: float = 0.95
+    left: pd.DataFrame, right: pd.DataFrame, on: str, min_match: float = 0.95, quiet: bool = False
 ) -> pd.DataFrame:
     """Left join that fails on duplicate keys, clashing columns or a poor match rate.
 
@@ -17,7 +17,8 @@ def safe_merge(
         raise ValueError(f"Columns in both tables: {sorted(clashes)}. Rename or drop them first")
 
     match = left[on].isin(right[on]).mean()
-    print(f"join on '{on}': {match:.1%} of {len(left)} rows matched")
+    if not quiet:
+        print(f"join on '{on}': {match:.1%} of {len(left)} rows matched")
     if match < min_match:
         raise ValueError(
             f"Only {match:.1%} of rows matched on '{on}' (need {min_match:.0%}). "

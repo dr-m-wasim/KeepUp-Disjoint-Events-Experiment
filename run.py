@@ -6,6 +6,7 @@ python run.py retrieve  rank the evidence documents for each claim (downloads 4.
 python run.py entail    compare claims and posts with that evidence (downloads 0.6 GB once)
 python run.py stance    label comments and summarise them per post (slow; can be stopped and continued)
 python run.py train     run every experiment in config.yaml
+python run.py fusion    train the KeepUp fusion model and its ablations (can be stopped and continued)
 python run.py all       every step above, in order
 
 python run.py export    train the final stance model on all posts and save it in models/stance
@@ -18,6 +19,7 @@ from src.data import load_table, prepare
 from src.entailment import save_entailment
 from src.experiment import run_experiments
 from src.export import export_stance, publish_stance
+from src.fusion import run_fusion
 from src.retrieval import save_retrieval
 from src.sentiment import save_title_sentiment
 from src.stance import save_stance
@@ -27,7 +29,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("step", choices=["prepare", "features", "retrieve", "entail", "stance", "train", "all", "export", "publish"])
+    parser.add_argument("step", choices=["prepare", "features", "retrieve", "entail", "stance", "train", "fusion", "all", "export", "publish"])
     parser.add_argument("--config", default="config.yaml")
     parser.add_argument("--repo", help="Hugging Face name for publish, such as USER/NAME")
     args = parser.parse_args()
@@ -47,6 +49,8 @@ def main() -> None:
         save_stance(cfg)
     if args.step in ("train", "all"):
         run_experiments(cfg)
+    if args.step in ("fusion", "all"):
+        run_fusion(cfg)
     if args.step == "export":
         export_stance(cfg)
     if args.step == "publish":
