@@ -156,6 +156,16 @@ def load_table(cfg: dict, name: str) -> pd.DataFrame:
     return df
 
 
+def fold_rows(data: pd.DataFrame, cfg: dict, k: int, strategy: str, random_state: int) -> list:
+    """k pairs of (keep, held) row positions. "event" keeps whole stories together."""
+    if strategy not in ("random", "event"):
+        raise ValueError(f"Unknown split strategy '{strategy}'; use 'random' or 'event'")
+    kind = StratifiedGroupKFold if strategy == "event" else StratifiedKFold
+    groups = data[cfg["columns"]["group"]] if strategy == "event" else None
+    splitter = kind(k, shuffle=True, random_state=random_state)
+    return list(splitter.split(data, data[cfg["columns"]["target"]], groups))
+
+
 def split(df: pd.DataFrame, cfg: dict, seed: int, strategy: str) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Return train, validation and test rows.
 
@@ -165,16 +175,10 @@ def split(df: pd.DataFrame, cfg: dict, seed: int, strategy: str) -> tuple[pd.Dat
     With k folds, seeds 0..k-1 test every post exactly once; seeds k..2k-1 do the
     same with a new shuffle, and so on.
     """
-    if strategy not in ("random", "event"):
-        raise ValueError(f"Unknown split strategy '{strategy}'; use 'random' or 'event'")
-    target, group = cfg["columns"]["target"], cfg["columns"]["group"]
     folds = cfg["split"]["folds"]
 
     def cut(data: pd.DataFrame, k: int) -> tuple[pd.DataFrame, pd.DataFrame]:
-        kind = StratifiedGroupKFold if strategy == "event" else StratifiedKFold
-        splitter = kind(k, shuffle=True, random_state=seed // folds)
-        groups = data[group] if strategy == "event" else None
-        keep, held = list(splitter.split(data, data[target], groups))[seed % k]
+        keep, held = fold_rows(data, cfg, k, strategy, seed // folds)[seed % k]
         return data.iloc[keep], data.iloc[held]
 
     rest, test = cut(df, folds)

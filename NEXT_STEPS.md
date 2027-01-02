@@ -1,7 +1,7 @@
 # Next steps
 
-Handoff for continuing on a new machine. Steps 1 to 4 are done; steps 5 to 7 remain.
-If you work with Claude Code there, start with: *"Read NEXT_STEPS.md and start step 5."*
+Handoff for continuing on a new machine. Steps 1 to 5 are done; steps 6 and 7 remain.
+If you work with Claude Code there, start with: *"Read NEXT_STEPS.md and start step 6."*
 
 ## 1. Move the project
 
@@ -38,7 +38,7 @@ as fast as 32 or 64, and `jobs: 6` as fast as 10.
 Check that you get:
 
 - `prepare`: 1,024 posts, 69,314 comments, 188 claims
-- tests: 67 passed
+- tests: 74 passed
 - `train`, mean test F1 over 10 seeds (the third decimal may differ with other versions):
 
 | Experiment | Random split | Event split |
@@ -54,6 +54,11 @@ Check that you get:
 | text_and_entailment | 0.732 | 0.556 |
 | text_and_claim_entailment | 0.739 | 0.549 |
 | text_numeric_entailment | 0.737 | 0.544 |
+| stance | 0.557 | 0.543 |
+| human_stance (upper limit) | 0.563 | 0.541 |
+| text_and_stance | 0.737 | 0.586 |
+| text_and_human_stance (upper limit) | 0.738 | 0.578 |
+| all_features | 0.725 | 0.573 |
 | majority_baseline | 0.344 | 0.344 |
 
 Another baseline to keep in view: predicting the commonest training label of a post's event, with no text at all,
@@ -72,9 +77,7 @@ gives accuracy 0.775 on random 90/10 splits and 0.517 on held-out events (see th
 
 ## 4. Questions for you
 
-- [ ] Review the second half of `stories.yaml`, which was made by reading the claims. Least certain:
-      `cricket_stadium_chants`, `trump_on_imran_khan`, `richard_grenell`. Settle this before step 5,
-      because changing it changes the event split.
+- [x] `stories.yaml`: reviewed, groups kept as they are. Changing them now would change every event-split result.
 - [ ] Unrelated events share a post URL: `eid21`/`eid97` and `eid49`/`eid51`. Probably copy-paste slips.
 - [ ] Claim `c10` ("Scam alert: viral video spreads false information about US visa...") is labelled fake, but the
       evidence agrees with it. Check the label.
@@ -127,37 +130,31 @@ A statement is called fake if contradiction is higher than entailment; nothing i
   60-word passages (0.508 to 0.495) are no better. Do not pick settings by these labels.
 - Fact-checks are included as evidence (section 3). Say so in the write-up: for a new story, none may exist yet.
 
-### Step 5: stance detection (paper: F1 0.68, accuracy 0.73)
+### Step 5: stance detection (done; paper: F1 0.68, accuracy 0.73)
 
-Goal: label comments agree / disagree / query / comment, then summarise them per post.
-Original: `backup/final_stance detection.ipynb`, cells 65-71 (XLM-RoBERTa, then BiLSTM, BiGRU, attention).
+`python run.py stance` runs `src/stance.py` (about 65 minutes; it continues where it stopped). Same design as the
+original: frozen XLM-RoBERTa, BiLSTM, BiGRU, attention, now ignoring padding and with every label included. Six networks
+are trained per split and seed: one for the validation and test posts, and five inner folds so that training posts also
+get their stance from a network that never saw them. Settings were fixed before scoring.
 
-What to correct:
+| Test comments come from | Macro F1 | Accuracy | Commonest label: accuracy |
+|---|---|---|---|
+| Posts not seen in training (`random`, 10 seeds) | 0.553 | 0.574 | 0.463 |
+| Stories not seen in training (`event`, 10 seeds) | 0.530 | 0.548 | 0.456 |
+| Any post, comments split at random as in the original (2 seeds) | 0.712 | 0.739 | |
 
-- It dropped every capitalised label, about half the comments. `data/processed/comments.csv` has them all.
-- It split comments at random, so one post's comments were in both training and test.
-- It made the per-post counts by predicting comments the model had been **trained on**.
+- **The paper's stance score depends on its split.** With comments of one post in both training and test, this network
+  matches the paper; on unseen posts it does not. Dropping the capitalised labels makes no difference (0.708).
+- On unseen stories "query" is easiest (F1 0.72) and "disagree" hardest (0.32).
+- As features, stance holds up on unseen events (0.543 alone). With text it gives the best event score so far, 0.586
+  against 0.562, but it wins in only 5 of 10 seeds, so this is not established. It adds nothing on the random split.
+- Human labels do no better than predicted ones, so a better stance model would probably not help the detector.
+- Shares are averages of the predicted probabilities. 225 posts have no comments; their shares stay missing.
 
-Build `src/stance.py`:
-
-1. Input is post text + comment text. Ignore padding in the attention and recurrent layers.
-2. Split by **post** for `random` and by **story** for `event`, using the same folds as the fake news model.
-3. Use class weights or report macro F1: the classes are uneven (31,739 / 22,688 / 9,028 / 5,859).
-4. Create per-post features **out of fold**: a post's stance must always come from a model that never saw that
-   post's comments. Training posts need this too (an inner set of folds inside the training data), otherwise their
-   features look cleaner than the test posts' features.
-5. Features per post: share of each stance and the log of the number of comments. 225 posts have no comments;
-   keep their shares missing.
-
-Out-of-fold features differ per split and seed, but `build_features` works once for the whole table. `run_once`
-in `src/experiment.py` will need to add them after splitting. The existing `stance` group expects count columns,
-so adapt it.
-
-This is the heaviest step. The original kept XLM-RoBERTa frozen, so its outputs can be computed once and cached,
-and only the small layers retrained per fold. Try one fold first and time it before starting all of them.
-
-The human stance labels may be used as an upper-limit comparison, but not in the main result: a real system would
-not have them.
+**Final model.** `python run.py export` trains one network on all posts and saves it in `models/stance/`, with its model
+card and `stance_model.py`, which works without this project. `python run.py publish --repo USER/NAME` uploads that
+folder to Hugging Face as a private repository (log in first with `hf auth login`). Choose a licence and check that
+sharing is allowed before making it public. The detector itself is to be exported after step 6.
 
 ### Step 6: fusion model and ablations (paper: F1 0.78)
 
