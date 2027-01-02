@@ -16,7 +16,7 @@ python run.py retrieve   # rank evidence for each claim (downloads 4.6 GB once)
 python run.py entail     # compare claims and posts with the evidence (downloads 0.6 GB once)
 python run.py stance     # label comments (about 65 minutes on an RTX 4060 Ti; can be stopped and continued)
 python run.py train      # run the experiments in config.yaml
-python run.py fusion     # train the KeepUp model and its ablations (about 30 minutes)
+python run.py fusion     # train the KeepUp model and its ablations (about 1 hour)
 python run.py compare    # compare all models on both splits
 pytest                   # run the checks
 ```
@@ -44,6 +44,8 @@ python run.py publish --repo USER/NAME     # optional: private upload to Hugging
 - [x] 5. Stance detection (paper: F1 0.68)
 - [x] 6. Fusion model and ablations (paper: F1 0.78)
 - [x] 7. Event-disjoint comparison
+- [x] 8. Tuned settings from the v4 notebook (no improvement)
+- [ ] 9. Fine-tune XLM-RoBERTa
 
 Results of every step, and how to move to another machine, are in `NEXT_STEPS.md`.
 

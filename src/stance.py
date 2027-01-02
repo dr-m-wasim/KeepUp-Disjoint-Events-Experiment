@@ -51,8 +51,9 @@ def load_tokenizer(cfg: dict):
     return AutoTokenizer.from_pretrained(MODEL[0], revision=MODEL[1], cache_dir=str(cfg["paths"]["cache"]))
 
 
-def encode_inputs(inputs: list[list[int]], tokenizer, cfg: dict) -> TokenVectors:
-    """Run the frozen language model once over ready-made lists of token numbers."""
+def encode_inputs(inputs: list[list[int]], tokenizer, cfg: dict, layers: int = 1) -> TokenVectors:
+    """Run the frozen language model once over ready-made lists of token numbers.
+    The vectors are the mean of its last `layers` layers."""
     import torch
     from transformers import AutoModel
 
@@ -68,7 +69,10 @@ def encode_inputs(inputs: list[list[int]], tokenizer, cfg: dict) -> TokenVectors
         ids = order[at : at + 128]
         batch = tokenizer.pad({"input_ids": [inputs[i] for i in ids]}, return_tensors="pt").to(device)
         with torch.inference_mode():
-            hidden = model(**batch).last_hidden_state
+            if layers == 1:
+                hidden = model(**batch).last_hidden_state
+            else:
+                hidden = torch.stack(model(**batch, output_hidden_states=True).hidden_states[-layers:]).mean(dim=0)
         for row, i in enumerate(ids):
             vectors[starts[i] : starts[i] + lengths[i]] = hidden[row, : lengths[i]]
     print(f"encoded {len(inputs):,} texts, {vectors.nbytes / 2**30:.1f} GB")

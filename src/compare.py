@@ -7,6 +7,8 @@ stories: how much would it change had other stories been collected?
 With k folds, each run of k seeds tests every post exactly once (see `split`). "Pooled" scores
 use all posts of such a full set together, so large stories do not distort single folds.
 """
+from itertools import product
+
 import numpy as np
 import pandas as pd
 from sklearn.metrics import f1_score
@@ -15,6 +17,7 @@ from src.data import load_table, split
 from src.experiment import summarise
 
 REFERENCE = "keepup"  # every other model is compared with this one
+TUNED = "tuned_keepup"  # and, if it was trained, with this one
 BASELINES = {  # name in runs.csv -> name in the table
     "majority_baseline": "commonest_label", "text": "tfidf_title", "text_comments": "tfidf_title_comments",
 }
@@ -121,7 +124,7 @@ def story_table(table: pd.DataFrame, posts: pd.DataFrame, cfg: dict) -> pd.DataF
     info = posts.groupby(cfg["columns"]["group"]).agg(
         event_name=("event_name", "first"), posts=("post_id", "size"), fake_share=(cfg["columns"]["target"], "mean")
     )
-    return info.join(accuracy[[REFERENCE, "tfidf_title_comments", "commonest_label"]]).sort_values("posts", ascending=False).round(3)
+    return info.join(accuracy[[m for m in (REFERENCE, TUNED, "tfidf_title_comments", "commonest_label") if m in accuracy]]).sort_values("posts", ascending=False).round(3)
 
 
 def compare(cfg: dict) -> pd.DataFrame:
@@ -149,18 +152,19 @@ def compare(cfg: dict) -> pd.DataFrame:
             "experiment": name, "seed_mean_change": (seed_f1.loc["event", name] - seed_f1.loc["random", name]).mean(),
             "pooled_change": pooled["event", name] - pooled["random", name], **dict(zip(("low", "high"), interval(change))),
         })
-        if name == REFERENCE:
+    references = [name for name in (REFERENCE, TUNED) if name in models]
+    for model, name, strategy in product(references, models, cfg["split"]["strategies"]):
+        if name == model:
             continue
-        for strategy in cfg["split"]["strategies"]:
-            by_seed = seed_f1.loc[strategy, REFERENCE] - seed_f1.loc[strategy, name]
-            change = samples[strategy, REFERENCE] - samples[strategy, name]
-            differences.append({
-                "split": strategy, "keepup_minus": name, "seed_mean": by_seed.mean(), "seed_std": by_seed.std(),
-                "seeds_better": int((by_seed > 0).sum()), "seeds": len(by_seed),
-                "pooled": pooled[strategy, REFERENCE] - pooled[strategy, name], **dict(zip(("low", "high"), interval(change))),
-            })
+        by_seed = seed_f1.loc[strategy, model] - seed_f1.loc[strategy, name]
+        change = samples[strategy, model] - samples[strategy, name]
+        differences.append({
+            "split": strategy, "model": model, "minus": name, "seed_mean": by_seed.mean(), "seed_std": by_seed.std(),
+            "seeds_better": int((by_seed > 0).sum()), "seeds": len(by_seed),
+            "pooled": pooled[strategy, model] - pooled[strategy, name], **dict(zip(("low", "high"), interval(change))),
+        })
     drops = pd.DataFrame(drops).set_index("experiment").round(3)
-    differences = pd.DataFrame(differences).sort_values("split", kind="stable", ascending=False).round(3)
+    differences = pd.DataFrame(differences).sort_values(["model", "split"], kind="stable", ascending=[True, False]).round(3)
     stories = story_table(table, posts, cfg)
 
     out = cfg["paths"]["results"]
@@ -169,6 +173,6 @@ def compare(cfg: dict) -> pd.DataFrame:
     differences.to_csv(out / "comparison_differences.csv", index=False)
     stories.to_csv(out / "comparison_stories.csv")
     print(f"\nScores\n{scores.round(4).to_string()}\n\nFrom random to event\n{drops.to_string()}")
-    print(f"\nKeepUp minus each other model\n{differences.to_string(index=False)}\n\nLargest stories, when unseen\n{stories.head(15).to_string()}")
+    print(f"\nKeepUp, and its tuned version, minus each other model\n{differences.to_string(index=False)}\n\nLargest stories, when unseen\n{stories.head(15).to_string()}")
     print(f"\nsaved to {out}")
     return scores

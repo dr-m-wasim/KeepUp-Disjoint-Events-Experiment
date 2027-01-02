@@ -438,7 +438,8 @@ def test_title_is_never_cut_by_comments():
     posts = pd.DataFrame({"post_id": [1, 2], "text": ["a bb ccc", "word " * 600]})
     comments = pd.DataFrame({"post_id": [1, 1, 2], "text": ["dddd " * 600, "e", "f"]})
     short, long = fusion.text_inputs(WordTokenizer(), posts, comments, "title_comments")
-    assert short[:7] == [1, 4, 5, 6, 2, 2, 7] and len(short) == len(long) == fusion.MAX_TOKENS
+    assert short[:7] == [1, 4, 5, 6, 2, 2, 7] and len(short) == len(long) == 512
+    assert len(fusion.text_inputs(WordTokenizer(), posts, comments, "title_comments", 256)[0]) == 256
     assert fusion.text_inputs(WordTokenizer(), posts, comments, "title")[0] == [1, 4, 5, 6, 2]
 
 
@@ -450,8 +451,9 @@ def test_numeric_features_learn_only_from_training_rows():
     assert table[2, 0] == pytest.approx(0)  # the gap got the training median
 
 
+@pytest.mark.parametrize("settings", ["fusion", "fusion_tuned"])
 @pytest.mark.parametrize("source", ["text", "numeric"])
-def test_fusion_learns_from_each_input_and_ignores_padding(cfg, source):
+def test_fusion_learns_from_each_input_and_ignores_padding(cfg, source, settings):
     import torch
     torch.manual_seed(0)
     labels, lengths = np.arange(160) % 2, 3 + np.arange(160) % 7
@@ -461,7 +463,7 @@ def test_fusion_learns_from_each_input_and_ignores_padding(cfg, source):
     else:
         numeric[:, 1] += torch.as_tensor(labels) * 6.0
     tokens = stance.TokenVectors(vectors.half(), lengths)
-    network, f1, _ = fusion.train_network(tokens, numeric, labels, np.arange(100), np.arange(100, 130), cfg["fusion"], seed=0)
+    network, f1, _ = fusion.train_network(tokens, numeric, labels, np.arange(100), np.arange(100, 130), cfg[settings], seed=0)
     rows = np.arange(130, 160)
     together = fusion.predict(network, tokens, numeric, rows)
     assert ((together > 0.5) == labels[rows]).mean() > 0.85
@@ -474,7 +476,7 @@ def test_fusion_run_can_be_continued(cfg, monkeypatch):
     monkeypatch.setattr(fusion, "load_tokenizer", lambda cfg: WordTokenizer())
     encoded = []
 
-    def fake_encode(inputs, tokenizer, cfg):
+    def fake_encode(inputs, tokenizer, cfg, layers):
         encoded.append(len(inputs))
         return stance.TokenVectors(torch.randn(sum(map(len, inputs)), 8).half(), [len(i) for i in inputs])
 
@@ -482,14 +484,16 @@ def test_fusion_run_can_be_continued(cfg, monkeypatch):
     monkeypatch.setattr(sentiment, "score_texts", fake_scores)
     monkeypatch.setattr("src.features.CLICKBAIT", ["shocking"])
     cfg["fusion"] = {**cfg["fusion"], "max_epochs": 1}
-    cfg["fusion_experiments"] = {"a": {"text": "title", "features": []}, "b": {"text": "title_comments", "features": ["title"]}}
+    cfg["fusion_experiments"] = {"a": {"text": "title", "features": []}, "b": {"text": "title_comments", "features": ["title"]},
+                                 "c": {"settings": "fusion_tuned", "text": "title", "features": []}}
+    cfg["fusion_tuned"] = {**cfg["fusion_tuned"], "max_epochs": 1}
     prepare(cfg)
     sentiment.save_title_sentiment(load_table(cfg, "posts"), cfg)
     first = fusion.run_fusion(cfg)
     pd.testing.assert_frame_equal(first, fusion.run_fusion(cfg))
-    assert encoded == [200, 200]  # the second run only read saved results
+    assert encoded == [200, 200, 200]  # the second run only read saved results
     saved = pd.read_csv(cfg["paths"]["results"] / "fusion_predictions.csv")
-    assert set(saved["experiment"]) == {"a", "b"} and set(saved["split"]) == {"random", "event"}
+    assert set(saved["experiment"]) == {"a", "b", "c"} and set(saved["split"]) == {"random", "event"}
 
 
 # --- comparison -------------------------------------------------------------

@@ -78,6 +78,26 @@ fusion:
   learning_rate: 0.001
   dropout: 0.4
 
+# The same model with tuned settings. They are not searched for here: this is the setting that won
+# most often (5 of 15 folds) in backup/KeepUp_tuned_model_v4_Final_Adam.ipynb.
+fusion_tuned:
+  channels: 128
+  hidden: 96
+  dropout: 0.3
+  learning_rate: 0.0012626858691960775
+  batch_size: 32
+  weight_decay: 0.1
+  label_smoothing: 0.1
+  # Fixed in that notebook, not searched for
+  max_epochs: 30
+  patience: 5
+  max_tokens: 256
+  layers: 4
+  input_norm: true
+  joint_dropout: false
+  clip_gradients: true
+  stop_on: loss
+
 # The paper's ablations (Table 10). "Content" there means title, comments and title features.
 fusion_experiments:
   title_only: {text: title, features: []}
@@ -90,3 +110,12 @@ fusion_experiments:
   keepup: {text: title_comments, features: [title, engagement, user, stance, entailment]}
   # Not in the paper's table: entailment per claim, as the original had it. Shows the event fingerprint.
   keepup_claim_entailment: {text: title_comments, features: [title, engagement, user, stance, claim_entailment]}
+  # The same ablations with the tuned settings.
+  tuned_title_only: {settings: fusion_tuned, text: title, features: []}
+  tuned_title_comments: {settings: fusion_tuned, text: title_comments, features: []}
+  tuned_title_user: {settings: fusion_tuned, text: title, features: [user]}
+  tuned_content_engagement: {settings: fusion_tuned, text: title_comments, features: [title, engagement]}
+  tuned_content_user: {settings: fusion_tuned, text: title_comments, features: [title, user]}
+  tuned_without_entailment: {settings: fusion_tuned, text: title_comments, features: [title, engagement, user, stance]}
+  tuned_without_stance_entailment: {settings: fusion_tuned, text: title_comments, features: [title, engagement, user]}
+  tuned_keepup: {settings: fusion_tuned, text: title_comments, features: [title, engagement, user, stance, entailment]}

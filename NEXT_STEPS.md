@@ -1,6 +1,6 @@
 # Next steps
 
-Handoff for continuing on a new machine. All seven steps are done; section 5 holds the results.
+Handoff for continuing on a new machine. Steps 1 to 8 are done; step 9 is next. Section 5 holds the results.
 If you work with Claude Code there, start with: *"Read NEXT_STEPS.md."*
 
 ## 1. Move the project
@@ -38,7 +38,7 @@ as fast as 32 or 64, and `jobs: 6` as fast as 10.
 Check that you get:
 
 - `prepare`: 1,024 posts, 69,314 comments, 188 claims
-- tests: 83 passed
+- tests: 85 passed
 - `train`, mean test F1 over 10 seeds (the third decimal may differ with other versions):
 
 | Experiment | Random split | Event split |
@@ -73,6 +73,7 @@ gives accuracy 0.775 on random 90/10 splits and 0.517 on held-out events (see th
 - Two splits, always reported side by side: `random` (as in the paper) and `event` (test stories unseen).
   Events are grouped into stories by `stories.yaml`. 5 folds, seeds 0-9.
 - Fact-check articles stay in the evidence, and only results with them included are reported.
+- Use only models named in the paper, and no large language models.
 - Missing values stay missing. Choose models on validation data; score test data once.
 
 ## 4. Questions for you
@@ -243,6 +244,51 @@ Limits to state in the write-up:
 - The intervals cover which stories were collected, not retraining, and are not corrected for the number of comparisons.
 - Stories were grouped by hand (`stories.yaml`). Fact-checks are part of the evidence.
 - Seeds share posts, so do not run a significance test that treats them as 10 experiments.
+
+### Step 8: tuned settings (done; no improvement)
+
+The settings come from `backup/KeepUp_tuned_model_v4_Final_Adam.ipynb`; **nothing was searched for here**. One setting is
+used everywhere: the one that came first most often in that notebook's nested search (5 of 15 folds; the next two 3 each).
+It is `fusion_tuned` in `config.yaml`: 128 channels, hidden size 96, dropout 0.3, learning rate 0.00126, batch size 32,
+weight decay 0.1, label smoothing 0.1. The notebook's fixed choices come with it: 256 tokens, mean of the last 4 layers,
+normalised inputs, gradient clipping, best epoch by validation loss. `python run.py fusion` trains both versions.
+
+Test macro F1 over 10 seeds: mean ± standard deviation, with the variance in brackets for the tuned version.
+
+| Configuration | Random, Table 6 | Random, tuned | Event, Table 6 | Event, tuned |
+|---|---|---|---|---|
+| Title only | 0.738 ± 0.035 | 0.730 ± 0.043 (0.00185) | 0.584 ± 0.045 | 0.585 ± 0.078 (0.00608) |
+| Title + comments | 0.693 ± 0.045 | 0.688 ± 0.025 (0.00064) | 0.584 ± 0.066 | 0.591 ± 0.048 (0.00232) |
+| Title + user features | 0.745 ± 0.056 | 0.715 ± 0.045 (0.00207) | 0.558 ± 0.058 | 0.589 ± 0.054 (0.00291) |
+| Content + social engagement | 0.694 ± 0.044 | 0.677 ± 0.015 (0.00023) | 0.582 ± 0.045 | 0.575 ± 0.057 (0.00320) |
+| Content + user profiling | 0.709 ± 0.034 | 0.687 ± 0.041 (0.00167) | 0.579 ± 0.070 | 0.590 ± 0.060 (0.00358) |
+| All, without entailment | 0.702 ± 0.032 | 0.685 ± 0.037 (0.00136) | 0.571 ± 0.079 | 0.614 ± 0.078 (0.00606) |
+| All, without stance and entailment | 0.708 ± 0.041 | 0.693 ± 0.041 (0.00166) | 0.584 ± 0.071 | 0.571 ± 0.055 (0.00303) |
+| **All features (KeepUp)** | 0.702 ± 0.049 | 0.677 ± 0.040 (0.00158) | 0.601 ± 0.075 | 0.584 ± 0.066 (0.00441) |
+
+- **Tuned KeepUp minus KeepUp, pooled:** -0.026 on the random split (-0.049 to -0.006; better in 3 of 10 seeds) and
+  -0.025 on unseen events (-0.063 to +0.020; 4 of 10). Worse on random splits; no proven difference on unseen events.
+- It still calls too much fake on unseen stories: it finds 71% of fake posts and 48% of true ones (before: 70% and 54%).
+  Arshad Nadeem improves from 38% to 57% right, but Dream Bazaar falls from 64% to 40%.
+- "All, without entailment" has the highest event mean (0.614). It is one of many comparisons, and its margin is
+  well within the spread over seeds: do not choose it for that.
+- **The notebook's own gain was not proven either:** accuracy 0.598 to 0.632, +0.034 (-0.010 to +0.075). Its tuned model
+  was also more than these settings: each prediction averaged 20 networks (5 settings, 4 inner folds), with 36 numeric
+  features and stance taken from the human comment labels. Which of these mattered was not tested.
+- Its search used these same posts, so the settings are not fully independent of the test stories. That would favour the
+  tuned version, which makes the lack of a gain more convincing.
+
+### Step 9: fine-tune XLM-RoBERTa (next)
+
+So far XLM-RoBERTa-base is frozen and only small networks on top are trained. Next, train the encoder itself.
+
+- Use only models named in the paper, and no large language models (LLMs).
+- Use one fixed setting chosen beforehand, without a search. Same splits, seeds and validation rule as above.
+- Start with title + comments and a plain classification layer, against "Title + comments" and TF-IDF. Add the
+  numeric branch only if that helps.
+- With about 800 training posts it can overfit to stories: use a small learning rate, few epochs, and early stopping.
+- Judge it on the event split. A gain on random splits alone may only mean that it recognises events.
+- Ideas to test separately afterwards: weight stories equally in training, and average several networks.
 
 ## 6. Adding code
 
