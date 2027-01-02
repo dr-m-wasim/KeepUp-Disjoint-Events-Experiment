@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 
 from src.checks import check_features
+from src.data import STANCES
 
 TEXT = "text"  # special group: the raw text column, vectorised in src/models.py
 # Account age is counted to this fixed day, not to today, so results can be repeated.
@@ -49,9 +50,14 @@ def engagement(df: pd.DataFrame) -> pd.DataFrame:
 
 @feature_group("stance")
 def stance(df: pd.DataFrame) -> pd.DataFrame:
-    counts = df[["stance_agree", "stance_disagree", "stance_query", "stance_comment"]]
-    shares = counts.div(counts.sum(axis=1).clip(lower=1), axis=0)
-    return shares.assign(total=np.log1p(counts.sum(axis=1)))
+    """Predicted share of each stance. These differ per split and seed: see src/stance.py."""
+    return df[[f"stance_{s}" for s in STANCES]].assign(total=np.log1p(df["stance_total"]))
+
+
+@feature_group("human_stance")
+def human_stance(df: pd.DataFrame) -> pd.DataFrame:
+    """Upper limit only: the same shares from human labels, which a real system would not have."""
+    return df[[f"human_{s}" for s in STANCES]].assign(total=np.log1p(df["stance_total"]))
 
 
 @feature_group("user")

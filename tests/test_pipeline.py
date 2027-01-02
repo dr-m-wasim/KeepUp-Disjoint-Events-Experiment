@@ -6,10 +6,10 @@ from src.checks import check_features, safe_merge
 from src.cleaning import clean_platform, normalise_labels, parse_count, parse_date, repair_text
 from src.config import load_config
 from src.device import pick_device
-from src.data import WORKBOOK, load_evidence, load_stories, load_table, prepare, split
+from src.data import STANCES, WORKBOOK, load_evidence, load_stories, load_table, prepare, split
 from src.experiment import run_experiments
 from src.features import GROUPS
-from src import entailment, retrieval, sentiment
+from src import entailment, export, retrieval, sentiment, stance
 
 
 def write_workbook(folder, n_posts=200, n_events=40):
@@ -48,7 +48,7 @@ def write_workbook(folder, n_posts=200, n_events=40):
 @pytest.fixture
 def cfg(tmp_path):
     cfg = load_config("config.yaml")
-    cfg["paths"] = {name: tmp_path / name for name in ("raw", "processed", "results", "cache")}
+    cfg["paths"] = {name: tmp_path / name for name in ("raw", "processed", "results", "cache", "models")}
     cfg["paths"]["stories"] = tmp_path / "stories.yaml"
     cfg["paths"]["stories"].write_text("merged: [eid1, eid2]\n")
     cfg["seeds"] = [0, 1]
@@ -169,6 +169,7 @@ def feature_rows():
         "verified": [1, np.nan], "posted_at": [day("2024-01-01"), day("2024-01-01")],
         "joined_at": [day("2025-12-31"), day("2023-01-01")],
         "entailment": [0.1, 0.8], "contradiction": [0.7, 0.1],
+        **{f"{kind}_{s}": [0.2, 0.3] for kind in ("stance", "human") for s in STANCES}, "stance_total": [4, 0],
         "claim_entailment": [0.2, 0.9], "claim_contradiction": [0.6, 0.0],
     })
 
@@ -186,7 +187,7 @@ def test_feature_values():
 
 def test_label_columns_are_never_features():
     source = feature_rows().assign(label=[0, 1], claim_label=[0, 1])
-    for group in set(GROUPS) - {"stance"}:
+    for group in GROUPS:
         changed = source.assign(label=[1, 0], claim_label=[1, 0])
         pd.testing.assert_frame_equal(GROUPS[group](source), GROUPS[group](changed))
 
@@ -309,6 +310,126 @@ def test_contradiction_means_fake():
     result = entailment.evaluate(scores, pd.Series([0, 1, 1]))
     assert result["accuracy"] == pytest.approx(2 / 3)  # no evidence either way is not called fake
     assert result["auc"] == 1
+
+
+# --- stance -----------------------------------------------------------------
+
+def stance_data(n_posts=60):
+    posts = pd.DataFrame({"post_id": range(n_posts), "label": [0, 1] * (n_posts // 2), "story_id": [f"s{i // 3}" for i in range(n_posts)]})
+    posts["text"] = "post " + posts["post_id"].astype(str)
+    comments = pd.DataFrame({"post_id": np.repeat(range(n_posts - 1), 4), "stance": STANCES * (n_posts - 1)})  # the last post has none
+    return posts, comments.assign(text="c")
+
+
+@pytest.mark.parametrize("strategy", ["random", "event"])
+def test_stance_never_comes_from_a_network_that_saw_the_post(cfg, strategy):
+    posts, comments = stance_data()
+    _, val, test = split(posts, cfg, 0, strategy)
+    trained = []
+
+    def fit_predict(train_posts, held_ids):
+        assert not set(train_posts["post_id"]) & (set(held_ids) | set(val["post_id"]) | set(test["post_id"]))
+        if strategy == "event":
+            assert not set(train_posts["story_id"]) & set(posts.set_index("post_id")["story_id"][held_ids])
+        trained.append(len(train_posts))
+        rows = np.flatnonzero(comments["post_id"].isin(held_ids))
+        return rows, np.full((len(rows), 4), 0.25)
+
+    assert not np.isnan(stance.out_of_fold(posts, comments, fit_predict, cfg, 0, strategy)).any()
+    assert len(trained) == 1 + cfg["stance"]["inner_folds"]
+
+
+def test_posts_without_comments_have_missing_shares():
+    posts, comments = stance_data()
+    table = stance.add_comment_totals(posts, comments)
+    assert table.filter(like="human_").iloc[0].tolist() == [0.25] * 4
+    assert table.filter(like="human_").iloc[-1].isna().all()
+    assert table["stance_total"].iloc[[0, -1]].tolist() == [4, 0]
+
+
+def test_stance_network_learns_and_ignores_padding(cfg):
+    import torch
+    torch.manual_seed(0)
+    labels = np.arange(200) % 4
+    lengths = 2 + np.arange(200) % 7
+    vectors = torch.randn(int(lengths.sum()), 8) * 0.1
+    ends = np.cumsum(lengths)
+    vectors[torch.as_tensor(ends - 1), torch.as_tensor(labels)] += 3  # the last token gives the stance away
+    tokens = stance.TokenVectors(vectors.half(), lengths)
+    settings = {**cfg["stance"], "hidden": 16, "batch_size": 20, "max_epochs": 15, "patience": 15, "learning_rate": 0.01}
+    network = stance.train_network(tokens, labels, np.arange(150), np.arange(150, 200), settings, seed=0)
+    together = stance.predict(network, tokens, np.arange(150, 200))
+    assert (together.argmax(axis=1) == labels[150:]).mean() > 0.9
+    alone = np.concatenate([stance.predict(network, tokens, np.array([i])) for i in range(150, 200)])
+    np.testing.assert_allclose(together, alone, atol=1e-4)  # padding in a batch changes nothing
+
+
+def test_batches_use_every_comment_once_and_change_each_epoch():
+    import torch
+    torch.manual_seed(0)
+    lengths = torch.arange(100) % 30
+    first, second = (stance.shuffled_batches(torch.arange(10, 100), lengths, 8) for _ in range(2))
+    assert sorted(torch.cat(first).tolist()) == sorted(torch.cat(second).tolist()) == list(range(10, 100))
+    assert [b.tolist() for b in first] != [b.tolist() for b in second]
+
+
+class WordTokenizer:
+    """Stands in for the real tokenizer: one number per word."""
+    bos_token_id, eos_token_id = 1, 2
+
+    def __call__(self, texts, add_special_tokens, truncation, max_length):
+        return {"input_ids": [[3 + len(w) for w in t.split()][:max_length] for t in texts]}
+
+    def pad(self, batch, return_tensors):
+        import torch
+        from transformers import BatchEncoding
+        ids = torch.nn.utils.rnn.pad_sequence([torch.tensor(i) for i in batch["input_ids"]], batch_first=True)
+        return BatchEncoding({"input_ids": ids, "attention_mask": (ids > 0).long()})
+
+
+def test_exported_model_gives_the_same_answers_as_in_training(cfg, monkeypatch):
+    import torch
+    import transformers
+    torch.manual_seed(0)
+    small = transformers.XLMRobertaConfig(
+        vocab_size=50, hidden_size=8, num_hidden_layers=1, num_attention_heads=2, intermediate_size=8, pad_token_id=0
+    )
+    language_model = transformers.XLMRobertaModel(small).eval()
+    monkeypatch.setattr(transformers.AutoTokenizer, "from_pretrained", lambda *a, **k: WordTokenizer())
+    monkeypatch.setattr(transformers.AutoModel, "from_pretrained", lambda *a, **k: language_model)
+    cfg["device"] = "cpu"
+    cfg["stance"] = {**cfg["stance"], "max_epochs": 2, "hidden": 4, "stop_folds": 2}
+    posts, comments = stance_data(20)
+    comments["text"] = [f"word {'x' * (i % 9 + 1)} {'more ' * (i % 4)}".strip() for i in range(len(comments))]
+    cfg["paths"]["processed"].mkdir(), cfg["paths"]["results"].mkdir()
+    posts.to_csv(cfg["paths"]["processed"] / "posts.csv", index=False)
+    comments.to_csv(cfg["paths"]["processed"] / "comments.csv", index=False)
+    with pytest.raises(FileNotFoundError, match="run.py stance"):
+        export.export_stance(cfg)
+    pd.DataFrame({"split": ["event"], "seed": [0], "macro_f1": [0.5], "accuracy": [0.6], "commonest_label_accuracy": [0.4]}).to_csv(
+        cfg["paths"]["results"] / "stance_runs.csv", index=False)
+    folder = export.export_stance(cfg)
+    assert "| event | 0.500 | 0.600 | 0.400 |" in (folder / "README.md").read_text(encoding="utf-8")
+
+    model = export.stance_model.StancePredictor.load(folder, device="cpu")
+    mine = comments[comments["post_id"] == 3]
+    answers = model.predict(posts["text"][3], mine["text"].tolist(), batch_size=3)
+    tokens = stance.encode_comments(comments, posts, cfg)
+    expected = stance.predict(model.network, tokens, mine.index.to_numpy())
+    np.testing.assert_allclose([[a["probabilities"][s] for s in STANCES] for a in answers], expected, atol=1e-3)
+    assert model.summarise("a post", [])["agree"] is None and model.predict("a post", []) == []
+    with pytest.raises(TypeError):
+        model.predict("a post", "one comment")
+
+
+def test_old_stance_results_are_not_reused(cfg):
+    posts, comments = stance_data()
+    path = stance.feature_path(posts, comments, cfg, 0, "event")
+    assert path == stance.feature_path(posts, comments, cfg, 0, "event")
+    assert path != stance.feature_path(posts, comments.assign(text="edited"), cfg, 0, "event")
+    assert path != stance.feature_path(posts, comments, {**cfg, "stance": {**cfg["stance"], "dropout": 0.5}}, 0, "event")
+    with pytest.raises(FileNotFoundError, match="run.py stance"):
+        stance.load_stance(posts, comments, cfg, 0, "event")
 
 
 # --- splitting and training -------------------------------------------------
