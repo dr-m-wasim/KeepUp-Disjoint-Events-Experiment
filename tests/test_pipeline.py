@@ -9,7 +9,7 @@ from src.device import pick_device
 from src.data import STANCES, WORKBOOK, load_evidence, load_stories, load_table, prepare, split
 from src.experiment import run_experiments, summarise
 from src.features import GROUPS
-from src import entailment, export, fusion, retrieval, sentiment, stance
+from src import compare, entailment, export, fusion, retrieval, sentiment, stance
 
 
 def write_workbook(folder, n_posts=200, n_events=40):
@@ -492,6 +492,57 @@ def test_fusion_run_can_be_continued(cfg, monkeypatch):
     assert set(saved["experiment"]) == {"a", "b"} and set(saved["split"]) == {"random", "event"}
 
 
+# --- comparison -------------------------------------------------------------
+
+def comparison_data(cfg, n_posts=120):
+    posts, _ = stance_data(n_posts)
+    posts["event_id"] = posts["story_id"]
+    cfg["seeds"] = list(range(5))
+    rows = []
+    for strategy in ("random", "event"):
+        for seed in cfg["seeds"]:
+            test = split(posts, cfg, seed, strategy)[2]
+            for name, wrong_every in [("keepup", 10), ("weak", 2)]:
+                guess = test["label"].where(test["post_id"] % wrong_every != 0, 1 - test["label"])
+                rows.append(pd.DataFrame({
+                    "split": strategy, "experiment": name, "seed": seed, "post_id": test["post_id"], "label": test["label"], "guess": guess,
+                }))
+    return posts, pd.concat(rows, ignore_index=True)
+
+
+def test_pooled_scores_and_story_intervals(cfg, monkeypatch):
+    from sklearn.metrics import f1_score
+    monkeypatch.setattr(compare, "REPEATS", 300)
+    posts, table = comparison_data(cfg)
+    pooled, samples = compare.pooled_scores(table, posts, cfg)
+    for key, part in table.groupby(["split", "experiment"]):
+        assert pooled[key] == pytest.approx(f1_score(part["label"], part["guess"], average="macro"))
+        low, high = compare.interval(samples[key])
+        assert low < pooled[key] < high
+    low, _ = compare.interval(samples["event", "keepup"] - samples["event", "weak"])
+    assert low > 0  # a large, steady difference is recognised
+    with pytest.raises(ValueError, match="full sets"):
+        compare.pooled_scores(table, posts, {**cfg, "seeds": [0, 1]})
+
+
+def test_models_must_be_tested_on_the_same_posts(cfg):
+    posts, table = comparison_data(cfg)
+    compare.check_same_posts(table, posts, cfg)
+    with pytest.raises(ValueError, match="not tested"):
+        compare.check_same_posts(table.iloc[1:], posts, cfg)
+    with pytest.raises(ValueError, match="labels"):
+        compare.check_same_posts(table.assign(label=1 - table["label"]), posts, cfg)
+
+
+def test_event_label_baseline_uses_training_labels_only(cfg):
+    posts, _ = comparison_data(cfg)
+    posts["label"] = posts["story_id"].str[1:].astype(int) % 2  # every event has one label
+    result = compare.event_label_baseline(posts, cfg)
+    right = (result["guess"] == result["label"]).groupby(result["split"]).mean()
+    assert right["random"] > 0.9  # most events were seen, so their label is known
+    assert right["event"] < 0.7  # unseen events: only the overall commonest label is left
+
+
 # --- splitting and training -------------------------------------------------
 
 def check_splits(posts, cfg):
@@ -533,6 +584,8 @@ def test_full_run(cfg, monkeypatch):
     prepare(cfg)
     sentiment.save_title_sentiment(load_table(cfg, "posts"), cfg)
     summary = run_experiments(cfg)
+    saved = pd.read_csv(cfg["paths"]["results"] / "predictions.csv")
+    assert saved.groupby(["split", "experiment", "seed"]).ngroups == 2 * 3 * 2
     assert set(summary.index) == {(s, e) for s in ("random", "event") for e in [*cfg["experiments"], "majority_baseline"]}
     assert (cfg["paths"]["results"] / "runs.csv").exists()
 

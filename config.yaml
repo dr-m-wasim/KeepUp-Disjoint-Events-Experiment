@@ -53,6 +53,7 @@ models: [logistic, random_forest]
 # An ablation is just one more line here.
 experiments:
   text: [text]
+  text_comments: [text_comments]          # title followed by all comments, as the fusion model reads
   title_features: [title]
   engagement: [engagement]
   user: [user]

@@ -41,6 +41,7 @@ def run_once(
 
     predicted = best_model.predict(features.loc[test.index])
     return {
+        "predictions": pd.DataFrame({"post_id": test["post_id"], "label": test[target], "guess": predicted}),
         "split": strategy,
         "seed": seed,
         "model": best_name,
@@ -55,6 +56,9 @@ def load_inputs(cfg: dict, used: set[str]) -> tuple[pd.DataFrame, dict]:
     """The posts with every column the used feature groups need, and the predicted stance
     per (split, seed), which is joined later because it differs for each of them."""
     df, stance = load_table(cfg, "posts"), {}
+    if "text_comments" in used:
+        replies = load_table(cfg, "comments").groupby("post_id")["text"].agg(" ".join)
+        df["text_comments"] = df["text"].fillna("") + " " + df["post_id"].map(replies).fillna("")
     if "title" in used:
         df = add_title_sentiment(df, cfg)
     if used & {"entailment", "claim_entailment"}:
@@ -93,6 +97,9 @@ def run_experiments(cfg: dict) -> pd.DataFrame:
         )
         for strategy, _, groups, models, seed in jobs
     )
+    predictions = [
+        score.pop("predictions").assign(split=job[0], experiment=job[1], seed=job[-1]) for job, score in zip(jobs, scores)
+    ]
     rows = [{"experiment": job[1], **score} for job, score in zip(jobs, scores)]
 
     runs = pd.DataFrame(rows)
@@ -101,6 +108,7 @@ def run_experiments(cfg: dict) -> pd.DataFrame:
     out = cfg["paths"]["results"]
     out.mkdir(parents=True, exist_ok=True)
     runs.to_csv(out / "runs.csv", index=False)
+    pd.concat(predictions).to_csv(out / "predictions.csv", index=False)
     summary.to_csv(out / "summary.csv")
     info = {
         "time": datetime.now(timezone.utc).isoformat(timespec="seconds"),

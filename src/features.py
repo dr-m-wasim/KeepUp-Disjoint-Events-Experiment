@@ -16,6 +16,7 @@ from src.checks import check_features
 from src.data import STANCES
 
 TEXT = "text"  # special group: the raw text column, vectorised in src/models.py
+TEXT_COMMENTS = "text_comments"  # the same, for the title followed by all comments
 # Account age is counted to this fixed day, not to today, so results can be repeated.
 REFERENCE_DATE = pd.Timestamp("2026-01-01")
 # The phrase list used by the original notebook.
@@ -86,12 +87,16 @@ def claim_entailment(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def build_features(df: pd.DataFrame, groups: list[str]) -> pd.DataFrame:
-    unknown = set(groups) - set(GROUPS) - {TEXT}
+    unknown = set(groups) - set(GROUPS) - {TEXT, TEXT_COMMENTS}
     if unknown:
-        raise ValueError(f"Unknown feature groups {sorted(unknown)}; available: {[TEXT, *GROUPS]}")
-    parts = [GROUPS[g](df).add_prefix(f"{g}__") for g in groups if g != TEXT]
+        raise ValueError(f"Unknown feature groups {sorted(unknown)}; available: {[TEXT, TEXT_COMMENTS, *GROUPS]}")
+    if TEXT in groups and TEXT_COMMENTS in groups:
+        raise ValueError("Use either 'text' or 'text_comments': the second contains the first")
+    parts = [GROUPS[g](df).add_prefix(f"{g}__") for g in groups if g in GROUPS]
     if TEXT in groups:
         parts.append(df[[TEXT]].fillna(""))
+    if TEXT_COMMENTS in groups:
+        parts.append(df[[TEXT_COMMENTS]].set_axis([TEXT], axis=1))
     features = pd.concat(parts, axis=1)
     check_features(features)
     return features
